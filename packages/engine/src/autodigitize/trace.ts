@@ -1,6 +1,6 @@
 import type { Point } from '../geometry/point.js';
 import { polygonArea } from '../geometry/path.js';
-import { simplifyPolygon } from '../geometry/simplify.js';
+import { simplifyPolygon, smoothPolyline } from '../geometry/simplify.js';
 import type { Mask } from './mask-ops.js';
 
 /**
@@ -27,6 +27,13 @@ export interface TraceOptions {
   simplifyTolerance?: number;
   /** Rings enclosing less than this area (world units squared) are dropped. */
   minArea?: number;
+  /**
+   * Chaikin corner-cutting passes on the raw staircase, before
+   * simplification. Cutting first turns each one-pixel step into a curve the
+   * simplifier then thins, where simplifying first would leave long facets
+   * whose corners a later cut rounds visibly. 0 disables.
+   */
+  smoothIterations?: number;
 }
 
 /** Step directions, indexed 0..3: +x, +y, -x, -y. */
@@ -52,6 +59,7 @@ export function traceMaskRings(mask: Mask, options: TraceOptions = {}): Point[][
   const originY = options.originY ?? 0;
   const tolerance = options.simplifyTolerance ?? scale;
   const minArea = options.minArea ?? 0;
+  const smoothIterations = options.smoothIterations ?? 0;
 
   const { width, height } = mask;
   const latticeWidth = width + 1;
@@ -108,7 +116,8 @@ export function traceMaskRings(mask: Mask, options: TraceOptions = {}): Point[][
       }
 
       if (ring.length < 4) continue;
-      const simplified = tolerance > 0 ? simplifyPolygon(ring, tolerance) : ring;
+      const smoothed = smoothIterations > 0 ? smoothPolyline(ring, smoothIterations, true) : ring;
+      const simplified = tolerance > 0 ? simplifyPolygon(smoothed, tolerance) : smoothed;
       if (simplified.length < 3) continue;
       if (minArea > 0 && polygonArea(simplified) < minArea) continue;
       rings.push(simplified);

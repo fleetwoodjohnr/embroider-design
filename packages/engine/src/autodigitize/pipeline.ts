@@ -7,6 +7,7 @@ import {
   compositeOn,
   fitWithin,
   hasTransparency,
+  upscaleRgba,
   type RgbaImage,
 } from './image-data.js';
 import { createMask, dilateMask, type Mask } from './mask-ops.js';
@@ -41,6 +42,11 @@ export interface AutoDigitizeOptions extends QuantizeOptions {
   /** Longest side of the working raster, in pixels. */
   maxDimension?: number;
   /**
+   * Upscale the working raster until its longest side reaches this, so a
+   * small raster traces on a lattice fine enough to hold a curve. 0 disables.
+   */
+  minDimension?: number;
+  /**
    * Drop the ground. A transparent image declares its own ground through its
    * alpha channel and that is trusted outright; an opaque image loses what a
    * flood from the border can reach. Almost always right for a logo on white;
@@ -49,12 +55,18 @@ export interface AutoDigitizeOptions extends QuantizeOptions {
    * and traced as colours of their own.
    */
   removeBackground?: boolean;
-  /** Majority-vote smoothing radius on the colour map, in working pixels. 0 disables. */
+  /**
+   * Majority-vote smoothing radius on the colour map, in source-image pixels
+   * as they arrived — the radius is scaled along with any upscale, so the
+   * physical neighbourhood a pixel votes over stays the same. 0 disables.
+   */
   morphology?: number;
   /** Regions covering less than this, in square mm, are not worth stitching. */
   minRegionAreaMm2?: number;
   /** Contour simplification, in design units. Defaults to one working pixel. */
   simplifyTolerance?: number;
+  /** Chaikin corner-cutting passes on every traced contour. Default 2; 0 keeps raw pixel steps. */
+  contourSmoothing?: number;
 }
 
 export interface TracedColor {
@@ -85,6 +97,13 @@ export interface AutoDigitizeResult {
 }
 
 const DEFAULT_MAX_DIMENSION = 512;
+/**
+ * Below this, the raster is upscaled before tracing. A 100-pixel icon traced
+ * at its native lattice can only produce one-percent staircase steps; traced
+ * at four times the size, the same contour holds a curve.
+ */
+const DEFAULT_MIN_DIMENSION = 384;
+const MAX_UPSCALE = 4;
 const DEFAULT_MIN_REGION_MM2 = 1;
 /** Speckle threshold as a share of the working raster. */
 const MIN_BLOB_SHARE = 0.0002;
@@ -140,7 +159,14 @@ export function autoDigitizeImage(
   options: AutoDigitizeOptions,
 ): AutoDigitizeResult {
   const maxDimension = options.maxDimension ?? DEFAULT_MAX_DIMENSION;
-  const fitted = fitWithin(image, maxDimension);
+  const shrunk = fitWithin(image, maxDimension);
+  const minDimension = options.minDimension ?? DEFAULT_MIN_DIMENSION;
+  const longest = Math.max(shrunk.width, shrunk.height);
+  const upscale =
+    minDimension > 0 && longest > 0 && longest < minDimension
+      ? Math.min(MAX_UPSCALE, Math.ceil(minDimension / longest))
+      : 1;
+  const fitted = upscale > 1 ? upscaleRgba(shrunk, upscale) : shrunk;
   const transparent = hasTransparency(fitted);
   // Flatten for quantization, but keep the alpha-intact raster: transparency
   // is the image's own statement of where its background is.
@@ -151,6 +177,9 @@ export function autoDigitizeImage(
   const unitsPerPixel = options.targetWidth / working.width;
   const designHeight = working.height * unitsPerPixel;
 
+  // Both thresholds are scale-invariant under the upscale: `pixelTotal` grows
+  // by its square while `unitsPerPixel` shrinks linearly, so the physical
+  // sizes they describe stay put.
   const pixelTotal = working.width * working.height;
   const minBlobPixels = Math.max(2, Math.round(pixelTotal * MIN_BLOB_SHARE));
   const minRegionArea =
@@ -160,8 +189,10 @@ export function autoDigitizeImage(
 
   // Smooth before finding the ground: smoothing folds the anti-aliasing
   // ribbons along colour boundaries into the solid colours beside them, and
-  // the flood then reads a ribbon-free map.
-  const smoothing = options.morphology ?? 1;
+  // the flood then reads a ribbon-free map. The radius rides the upscale so
+  // the vote covers the same stretch of the original image; the cap keeps the
+  // square window affordable at the slider's top end.
+  const smoothing = Math.min(6, (options.morphology ?? 1) * upscale);
   let indices =
     smoothing > 0
       ? smoothIndexMap(quantized.indices, working.width, working.height, paletteSize, smoothing)
@@ -195,7 +226,8 @@ export function autoDigitizeImage(
         quantized.palette,
         [r, g, b],
         flooded,
-        { maxThickness: FRINGE_MAX_THICKNESS },
+        // Fringe rides the upscale too: a one-pixel rim is `upscale` wide now.
+        { maxThickness: FRINGE_MAX_THICKNESS * upscale },
       );
       background = fringe.background;
       for (const entry of fringe.absorbed) groundEntries.add(entry);
@@ -252,6 +284,7 @@ export function autoDigitizeImage(
       scale: unitsPerPixel,
       simplifyTolerance: options.simplifyTolerance ?? unitsPerPixel,
       minArea: minRegionArea * 0.25,
+      smoothIterations: options.contourSmoothing ?? 2,
     });
     const regions = groupRingsIntoRegions(rings).filter((region) => {
       const box = boundingBoxOfMany([region.outer]);

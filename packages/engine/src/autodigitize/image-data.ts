@@ -101,6 +101,69 @@ export function resizeRgba(image: RgbaImage, width: number, height: number): Rgb
 }
 
 /**
+ * Integer-factor bilinear upscale.
+ *
+ * Bilinear rather than nearest-neighbour on purpose: the interpolated
+ * gradients let the quantizer place colour boundaries between the original
+ * pixels, which is what actually rounds a traced diagonal — a nearest
+ * neighbour upscale just reproduces the same staircase at a larger size.
+ * Colours are interpolated premultiplied, like `resizeRgba`, so transparent
+ * pixels do not bleed dark fringes into the result.
+ */
+export function upscaleRgba(image: RgbaImage, factor: number): RgbaImage {
+  const k = Math.max(1, Math.round(factor));
+  if (k === 1) return cloneRgbaImage(image);
+
+  const width = image.width * k;
+  const height = image.height * k;
+  const out = createRgbaImage(width, height);
+
+  for (let ty = 0; ty < height; ty++) {
+    const sy = (ty + 0.5) / k - 0.5;
+    const yf = Math.floor(sy);
+    const fy = sy - yf;
+    const y0 = Math.min(image.height - 1, Math.max(0, yf));
+    const y1 = Math.min(image.height - 1, Math.max(0, yf + 1));
+    for (let tx = 0; tx < width; tx++) {
+      const sx = (tx + 0.5) / k - 0.5;
+      const xf = Math.floor(sx);
+      const fx = sx - xf;
+      const x0 = Math.min(image.width - 1, Math.max(0, xf));
+      const x1 = Math.min(image.width - 1, Math.max(0, xf + 1));
+
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      const corners: readonly [number, number, number][] = [
+        [x0, y0, (1 - fx) * (1 - fy)],
+        [x1, y0, fx * (1 - fy)],
+        [x0, y1, (1 - fx) * fy],
+        [x1, y1, fx * fy],
+      ];
+      for (const [cx, cy, weight] of corners) {
+        if (weight === 0) continue;
+        const i = (cy * image.width + cx) * 4;
+        const alpha = image.data[i + 3] / 255;
+        r += image.data[i] * alpha * weight;
+        g += image.data[i + 1] * alpha * weight;
+        b += image.data[i + 2] * alpha * weight;
+        a += image.data[i + 3] * weight;
+      }
+      const o = (ty * width + tx) * 4;
+      if (a > 0) {
+        const alpha = a / 255;
+        out.data[o] = r / alpha;
+        out.data[o + 1] = g / alpha;
+        out.data[o + 2] = b / alpha;
+      }
+      out.data[o + 3] = a;
+    }
+  }
+  return out;
+}
+
+/**
  * Shrinks an image so its longest side fits `maxDimension`, leaving smaller
  * images alone. Tracing cost scales with pixel count, and past a few hundred
  * pixels across, extra resolution only adds contour noise that simplification

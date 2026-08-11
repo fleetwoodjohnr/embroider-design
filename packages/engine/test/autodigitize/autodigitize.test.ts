@@ -232,6 +232,65 @@ describe('traceMaskRings', () => {
     });
     expect(rings).toHaveLength(1);
   });
+
+  describe('with smoothing', () => {
+    function discMask(radius: number): Mask {
+      const side = radius * 2 + 5;
+      const mask = createMask(side, side);
+      const center = side / 2;
+      for (let y = 0; y < side; y++) {
+        for (let x = 0; x < side; x++) {
+          if (Math.hypot(x + 0.5 - center, y + 0.5 - center) <= radius) {
+            mask.data[y * side + x] = 1;
+          }
+        }
+      }
+      return mask;
+    }
+
+    function perimeter(ring: readonly { x: number; y: number }[]): number {
+      let total = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i];
+        const b = ring[(i + 1) % ring.length];
+        total += Math.hypot(b.x - a.x, b.y - a.y);
+      }
+      return total;
+    }
+
+    it('rounds a staircase into a curve without moving the shape', () => {
+      // Compared without simplification, which would flatten the staircase
+      // into near-circular chords on its own and mask what the cutting does.
+      const mask = discMask(30);
+      const raw = traceMaskRings(mask, { simplifyTolerance: 0, smoothIterations: 0 });
+      const smooth = traceMaskRings(mask, { simplifyTolerance: 0, smoothIterations: 2 });
+      expect(raw).toHaveLength(1);
+      expect(smooth).toHaveLength(1);
+      // A staircase circle measures like a square (8r); the curve heads for
+      // 2πr. Area stays put — corner cutting trades outside for inside.
+      expect(perimeter(smooth[0])).toBeLessThan(0.95 * perimeter(raw[0]));
+      const rawArea = polygonArea(raw[0]);
+      const smoothArea = polygonArea(smooth[0]);
+      expect(Math.abs(smoothArea - rawArea) / rawArea).toBeLessThan(0.03);
+    });
+
+    it('keeps holes, closure, and the minimum-area filter', () => {
+      const holed = maskFrom(['.....', '.###.', '.#.#.', '.###.', '.....']);
+      const rings = traceMaskRings(holed, { simplifyTolerance: 0, smoothIterations: 2 });
+      expect(rings).toHaveLength(2);
+      for (const ring of rings) {
+        const first = ring[0];
+        const last = ring[ring.length - 1];
+        expect(first.x !== last.x || first.y !== last.y).toBe(true);
+      }
+      const filtered = traceMaskRings(maskFrom(['###.', '###.', '###.', '...#']), {
+        simplifyTolerance: 0,
+        minArea: 2,
+        smoothIterations: 2,
+      });
+      expect(filtered).toHaveLength(1);
+    });
+  });
 });
 
 describe('quantizeImage', () => {
@@ -340,9 +399,26 @@ describe('autoDigitizeImage', () => {
   });
 
   it('reports the working raster it actually traced', () => {
-    const result = autoDigitizeImage(logo(), { targetWidth: mmToUnits(60), maxDimension: 60 });
+    const result = autoDigitizeImage(logo(), {
+      targetWidth: mmToUnits(60),
+      maxDimension: 60,
+      minDimension: 0,
+    });
     expect(result.rasterWidth).toBe(60);
     expect(result.rasterHeight).toBe(40);
+  });
+
+  it('upscales a small raster so the trace lattice can hold a curve', () => {
+    const image = createRgbaImage(100, 50, [255, 255, 255]);
+    for (let y = 10; y < 40; y++) {
+      for (let x = 20; x < 80; x++) setPixel(image, x, y, [220, 20, 30]);
+    }
+    const result = autoDigitizeImage(image, { targetWidth: mmToUnits(60), colors: 2 });
+    expect(result.rasterWidth).toBe(400);
+    expect(result.rasterHeight).toBe(200);
+    // The design size is unaffected by the raster it was traced from.
+    expect(result.width).toBe(600);
+    expect(result.height).toBeCloseTo(300, 6);
   });
 });
 
