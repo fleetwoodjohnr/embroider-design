@@ -11,6 +11,8 @@ import {
 } from './image-data.js';
 import { createMask, dilateMask, type Mask } from './mask-ops.js';
 import {
+  absorbFringeComponents,
+  alphaBackgroundMask,
   backgroundLikeIndices,
   floodBackgroundMask,
   reassignSmallComponents,
@@ -39,10 +41,12 @@ export interface AutoDigitizeOptions extends QuantizeOptions {
   /** Longest side of the working raster, in pixels. */
   maxDimension?: number;
   /**
-   * Drop the ground the border flood can reach. Almost always right for a
-   * logo on white; wrong for a photograph you want stitched edge to edge.
-   * Enclosed areas that merely match the ground colour — an eye-white inside
-   * an outline — are kept and traced as colours of their own.
+   * Drop the ground. A transparent image declares its own ground through its
+   * alpha channel and that is trusted outright; an opaque image loses what a
+   * flood from the border can reach. Almost always right for a logo on white;
+   * wrong for a photograph you want stitched edge to edge. Enclosed areas that
+   * merely match the ground colour — an eye-white inside an outline — are kept
+   * and traced as colours of their own.
    */
   removeBackground?: boolean;
   /** Majority-vote smoothing radius on the colour map, in working pixels. 0 disables. */
@@ -67,7 +71,11 @@ export interface AutoDigitizeResult {
   /** Design extent in 0.1 mm units. */
   width: number;
   height: number;
-  /** The colour treated as background, if any. */
+  /**
+   * The colour treated as background, if any. Null when nothing was removed —
+   * and also when the ground came from the image's own transparency, which has
+   * no palette entry to name.
+   */
   background: ThreadColor | null;
   /** Colours that smoothed away, merged into their surroundings, or traced too small. */
   droppedColors: ThreadColor[];
@@ -80,6 +88,40 @@ const DEFAULT_MAX_DIMENSION = 512;
 const DEFAULT_MIN_REGION_MM2 = 1;
 /** Speckle threshold as a share of the working raster. */
 const MIN_BLOB_SHARE = 0.0002;
+/**
+ * Below this share of transparent ground, "transparency" is stray
+ * semi-opaque pixels from a resize, not a declared background — fall back to
+ * the border flood rather than removing nothing.
+ */
+const MIN_ALPHA_GROUND_SHARE = 0.02;
+/** Anti-alias ribbons run one to two pixels wide; see `absorbFringeComponents`. */
+const FRINGE_MAX_THICKNESS = 1.5;
+
+/** Share of the mask over the whole raster. */
+function maskShare(mask: Mask): number {
+  let count = 0;
+  for (let i = 0; i < mask.data.length; i++) count += mask.data[i];
+  return mask.data.length > 0 ? count / mask.data.length : 0;
+}
+
+/**
+ * Palette entries the mask consumed outright. An entry whose every pixel fell
+ * inside the ground is the ground — reporting it as a colour that "melted
+ * away" would tell the caller a lie about their artwork.
+ */
+function entriesConsumedBy(mask: Mask, indices: Uint8Array, paletteSize: number): Set<number> {
+  const inside = new Array<boolean>(paletteSize).fill(false);
+  const outside = new Array<boolean>(paletteSize).fill(false);
+  for (let i = 0; i < indices.length; i++) {
+    if (mask.data[i] !== 0) inside[indices[i]] = true;
+    else outside[indices[i]] = true;
+  }
+  const consumed = new Set<number>();
+  for (let entry = 0; entry < paletteSize; entry++) {
+    if (inside[entry] && !outside[entry]) consumed.add(entry);
+  }
+  return consumed;
+}
 
 function maskForIndex(
   indices: Uint8Array,
@@ -98,9 +140,11 @@ export function autoDigitizeImage(
   options: AutoDigitizeOptions,
 ): AutoDigitizeResult {
   const maxDimension = options.maxDimension ?? DEFAULT_MAX_DIMENSION;
-  const working = hasTransparency(image)
-    ? compositeOn(fitWithin(image, maxDimension))
-    : fitWithin(image, maxDimension);
+  const fitted = fitWithin(image, maxDimension);
+  const transparent = hasTransparency(fitted);
+  // Flatten for quantization, but keep the alpha-intact raster: transparency
+  // is the image's own statement of where its background is.
+  const working = transparent ? compositeOn(fitted) : fitted;
 
   const quantized = quantizeImage(working, options);
   const paletteSize = quantized.palette.length;
@@ -123,19 +167,39 @@ export function autoDigitizeImage(
       ? smoothIndexMap(quantized.indices, working.width, working.height, paletteSize, smoothing)
       : Uint8Array.from(quantized.indices);
 
-  // The background is what the border flood reaches, not a palette entry. An
-  // icon's eye-white shares an entry with the page it sits on, and deleting
-  // the entry wholesale is how interiors used to come back as bare fabric.
+  // The background is what the image declares through its alpha, or what the
+  // border flood reaches — never a palette entry deleted wholesale. An icon's
+  // eye-white shares an entry with the page it sits on, and deleting the
+  // entry outright is how interiors used to come back as bare fabric.
   let backgroundIndex = -1;
-  let groundEntries: ReadonlySet<number> = new Set<number>();
+  let groundEntries: Set<number> = new Set<number>();
   let background = createMask(working.width, working.height);
   if (options.removeBackground ?? true) {
-    const [r, g, b] = borderColor(working);
-    backgroundIndex = nearestPaletteIndex(quantized.palette, r, g, b);
-    const like = backgroundLikeIndices(quantized.palette, [r, g, b]);
-    like.add(backgroundIndex);
-    groundEntries = like;
-    background = floodBackgroundMask(indices, working.width, working.height, like);
+    const alphaGround = transparent ? alphaBackgroundMask(fitted) : null;
+    if (alphaGround && maskShare(alphaGround) >= MIN_ALPHA_GROUND_SHARE) {
+      // Trust the alpha channel and skip the border-colour heuristic
+      // entirely: a white subject on a transparent page must survive.
+      background = alphaGround;
+      groundEntries = entriesConsumedBy(background, indices, paletteSize);
+    } else {
+      const [r, g, b] = borderColor(working);
+      backgroundIndex = nearestPaletteIndex(quantized.palette, r, g, b);
+      const like = backgroundLikeIndices(quantized.palette, [r, g, b]);
+      like.add(backgroundIndex);
+      groundEntries = like;
+      const flooded = floodBackgroundMask(indices, working.width, working.height, like);
+      const fringe = absorbFringeComponents(
+        indices,
+        working.width,
+        working.height,
+        quantized.palette,
+        [r, g, b],
+        flooded,
+        { maxThickness: FRINGE_MAX_THICKNESS },
+      );
+      background = fringe.background;
+      for (const entry of fringe.absorbed) groundEntries.add(entry);
+    }
   }
 
   const reassigned = reassignSmallComponents(

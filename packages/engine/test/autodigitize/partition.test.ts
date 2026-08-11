@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { createRgbaImage, setPixel } from '../../src/autodigitize/image-data.js';
 import { createMask, countMask, type Mask } from '../../src/autodigitize/mask-ops.js';
 import {
+  absorbFringeComponents,
+  alphaBackgroundMask,
   backgroundLikeIndices,
   floodBackgroundMask,
   reassignSmallComponents,
@@ -98,6 +101,126 @@ describe('floodBackgroundMask', () => {
     ]);
     const mask = floodBackgroundMask(indices, width, height, new Set([0]));
     expect(mask.data[2 * width + 3]).toBe(0);
+  });
+});
+
+describe('alphaBackgroundMask', () => {
+  it('seeds on transparency and grows through the anti-aliased rind', () => {
+    // A row fading from transparent to opaque and back: the fully and mostly
+    // transparent pixels are ground, the rind goes with them, and the one
+    // opaque pixel is artwork the growth cannot cross.
+    const image = createRgbaImage(7, 1);
+    const alphas = [0, 100, 200, 255, 200, 100, 0];
+    for (let x = 0; x < 7; x++) setPixel(image, x, 0, [255, 255, 255], alphas[x]);
+    const mask = alphaBackgroundMask(image);
+    expect(Array.from(mask.data)).toEqual([1, 1, 1, 0, 1, 1, 1]);
+  });
+
+  it('leaves a rind pixel alone when no transparency seeds it', () => {
+    const image = createRgbaImage(3, 1);
+    const alphas = [255, 200, 255];
+    for (let x = 0; x < 3; x++) setPixel(image, x, 0, [255, 255, 255], alphas[x]);
+    expect(countMask(alphaBackgroundMask(image))).toBe(0);
+  });
+
+  it('counts an enclosed transparent pocket as background', () => {
+    // Unlike the border flood, transparency inside the artwork is still "no
+    // pixels here" — the author wants fabric, not thread.
+    const image = createRgbaImage(5, 5, [220, 20, 30]);
+    setPixel(image, 2, 2, [0, 0, 0], 0);
+    const mask = alphaBackgroundMask(image);
+    expect(countMask(mask)).toBe(1);
+    expect(mask.data[2 * 5 + 2]).toBe(1);
+  });
+});
+
+describe('absorbFringeComponents', () => {
+  const WHITE = thread(255, 255, 255);
+  const RED = thread(220, 20, 30);
+  const BLACK = thread(10, 10, 10);
+  const PINK = thread(237, 137, 142);
+
+  /** Marks every colour-0 pixel as flooded ground, as the border flood would. */
+  function groundOf(indices: Uint8Array, width: number, height: number): Mask {
+    const mask = createMask(width, height);
+    for (let i = 0; i < indices.length; i++) if (indices[i] === 0) mask.data[i] = 1;
+    return mask;
+  }
+
+  it('absorbs a thin ribbon whose colour blends the ground into its neighbour', () => {
+    // A red core wearing the one-pixel pink rind quantization makes of its
+    // anti-aliased silhouette.
+    const { indices, width, height } = indexMap([
+      '000000000',
+      '022222220',
+      '021111120',
+      '021111120',
+      '021111120',
+      '022222220',
+      '000000000',
+    ]);
+    const { background, absorbed } = absorbFringeComponents(
+      indices,
+      width,
+      height,
+      [WHITE, RED, PINK],
+      [255, 255, 255],
+      groundOf(indices, width, height),
+      { maxThickness: 1.5 },
+    );
+    expect(absorbed).toEqual(new Set([2]));
+    // The rind is ground now; the core it protected is not.
+    expect(background.data[1 * width + 2]).toBe(1);
+    expect(background.data[3 * width + 3]).toBe(0);
+  });
+
+  it('keeps a dark keyline, whose colour blends toward nothing', () => {
+    // Line art: a black outline around a red fill on a white page. The
+    // outline hugs the ground and is exactly as thin as fringe, but black is
+    // farther from white than red is — it fails the betweenness test.
+    const { indices, width, height } = indexMap([
+      '0000000',
+      '0111110',
+      '0122210',
+      '0122210',
+      '0111110',
+      '0000000',
+    ]);
+    const { background, absorbed } = absorbFringeComponents(
+      indices,
+      width,
+      height,
+      [WHITE, BLACK, RED],
+      [255, 255, 255],
+      groundOf(indices, width, height),
+      { maxThickness: 1.5 },
+    );
+    expect(absorbed.size).toBe(0);
+    expect(background.data[1 * width + 2]).toBe(0);
+  });
+
+  it('keeps a component too thick to be a ribbon', () => {
+    // The same pink, but five pixels square: a deliberate pale shape, not a
+    // silhouette artefact.
+    const { indices, width, height } = indexMap([
+      '000000000',
+      '022222110',
+      '022222110',
+      '022222110',
+      '022222110',
+      '022222110',
+      '000000000',
+    ]);
+    const { absorbed } = absorbFringeComponents(
+      indices,
+      width,
+      height,
+      [WHITE, RED, PINK],
+      [255, 255, 255],
+      groundOf(indices, width, height),
+      { maxThickness: 1.5 },
+    );
+    expect(absorbed.size).toBe(0);
   });
 });
 

@@ -346,6 +346,118 @@ describe('autoDigitizeImage', () => {
   });
 });
 
+describe('autoDigitizeImage with a transparent background', () => {
+  function covered(result: ReturnType<typeof autoDigitizeImage>, x: number, y: number): boolean {
+    return result.colors.some((entry) =>
+      entry.regions.some((region) => pointInPolygonWithHoles({ x, y }, region.outer, region.holes)),
+    );
+  }
+
+  /** An anti-aliased disc on a fully transparent page. */
+  function transparentDisc(rgb: readonly [number, number, number]): RgbaImage {
+    const image = createRgbaImage(96, 96);
+    for (let y = 0; y < 96; y++) {
+      for (let x = 0; x < 96; x++) {
+        const radius = Math.hypot(x - 48, y - 48);
+        if (radius <= 30) setPixel(image, x, y, rgb, 255);
+        else if (radius <= 33) {
+          setPixel(image, x, y, rgb, Math.round((255 * (33 - radius)) / 3));
+        }
+      }
+    }
+    return image;
+  }
+
+  it('trusts the alpha channel, so a white subject on a transparent page survives', () => {
+    // Composited to white and border-flooded, this image is one solid white
+    // sheet — the old path deleted the artwork along with the page.
+    const result = autoDigitizeImage(transparentDisc([255, 255, 255]), {
+      targetWidth: 96,
+      colors: 2,
+      removeBackground: true,
+    });
+    expect(result.background).toBeNull();
+    expect(result.colors).toHaveLength(1);
+    const disc = result.colors[0];
+    expect(disc.color.r).toBeGreaterThan(200);
+    expect(disc.regions).toHaveLength(1);
+    expect(disc.regions[0].holes).toHaveLength(0);
+    expect(covered(result, 48, 48)).toBe(true);
+    const area = polygonArea(disc.regions[0].outer);
+    expect(area).toBeGreaterThan(2400);
+    expect(area).toBeLessThan(3400);
+  });
+
+  it('takes the anti-aliased rind with the ground, leaving no halo ring', () => {
+    // The rind composites to a gradient of pinks; keyed off alpha instead, it
+    // goes with the page and only the solid red remains.
+    const result = autoDigitizeImage(transparentDisc([220, 20, 30]), {
+      targetWidth: 96,
+      colors: 3,
+      removeBackground: true,
+    });
+    expect(result.background).toBeNull();
+    expect(result.colors).toHaveLength(1);
+    expect(result.colors[0].color.r).toBeGreaterThan(150);
+    expect(result.colors[0].color.g).toBeLessThan(100);
+    // The rind's palette entries went with the ground — nothing "melted away".
+    expect(result.droppedColors).toHaveLength(0);
+  });
+
+  it('removes an enclosed transparent hole, unlike an enclosed ground-coloured pocket', () => {
+    const image = createRgbaImage(96, 96);
+    for (let y = 18; y < 78; y++) {
+      for (let x = 18; x < 78; x++) setPixel(image, x, y, [220, 20, 30], 255);
+    }
+    for (let y = 38; y < 58; y++) {
+      for (let x = 38; x < 58; x++) setPixel(image, x, y, [0, 0, 0], 0);
+    }
+    const result = autoDigitizeImage(image, {
+      targetWidth: 96,
+      colors: 2,
+      removeBackground: true,
+    });
+    expect(result.colors).toHaveLength(1);
+    expect(result.colors[0].regions).toHaveLength(1);
+    expect(result.colors[0].regions[0].holes).toHaveLength(1);
+    expect(covered(result, 48, 48)).toBe(false);
+    expect(covered(result, 25, 48)).toBe(true);
+  });
+});
+
+describe('autoDigitizeImage absorbs quantization fringe on an opaque page', () => {
+  it('drops the blend rim around a shape into the ground', () => {
+    // The one-pixel rim a resized JPEG leaves around a red square on white.
+    // It quantizes to its own pink entry, which used to survive the border
+    // flood and trace as a halo ring around the shape.
+    const image = createRgbaImage(100, 100, [255, 255, 255]);
+    for (let y = 30; y < 70; y++) {
+      for (let x = 30; x < 70; x++) setPixel(image, x, y, [220, 20, 30]);
+    }
+    for (let x = 29; x < 71; x++) {
+      setPixel(image, x, 29, [237, 137, 142]);
+      setPixel(image, x, 70, [237, 137, 142]);
+    }
+    for (let y = 29; y < 71; y++) {
+      setPixel(image, 29, y, [237, 137, 142]);
+      setPixel(image, 70, y, [237, 137, 142]);
+    }
+
+    const result = autoDigitizeImage(image, {
+      targetWidth: 100,
+      colors: 3,
+      removeBackground: true,
+      morphology: 0,
+    });
+
+    expect(result.colors).toHaveLength(1);
+    expect(result.colors[0].color.r).toBeGreaterThan(150);
+    expect(result.colors[0].color.g).toBeLessThan(100);
+    // Absorbed rim counts as ground, not as a colour that melted away.
+    expect(result.droppedColors).toHaveLength(0);
+  });
+});
+
 describe('autoDigitizeImage leaves no bare fabric inside the artwork', () => {
   function covered(result: ReturnType<typeof autoDigitizeImage>, x: number, y: number): boolean {
     return result.colors.some((entry) =>

@@ -1,5 +1,5 @@
 import { thread, threadDistance, type ThreadColor } from '../pattern/thread.js';
-import type { Rgb } from './image-data.js';
+import type { Rgb, RgbaImage } from './image-data.js';
 import { cloneMask, createMask, type Mask } from './mask-ops.js';
 
 /**
@@ -87,6 +87,218 @@ export function floodBackgroundMask(
     if (y + 1 < height) push(index + width);
   }
   return mask;
+}
+
+/**
+ * The background a transparent image declares itself.
+ *
+ * Every pixel below `opaqueAlpha` seeds the mask, which then grows 4-connected
+ * through the anti-aliased fringe (alpha below `fringeAlpha`) so the
+ * half-transparent rind goes with the ground it belongs to. The growth never
+ * crosses a fully opaque pixel, so deliberate artwork — including white
+ * artwork on a transparent page — is untouchable. Unlike the border flood, an
+ * *enclosed* transparent hole counts as background too: the author put no
+ * pixels there, so no thread belongs there.
+ */
+export function alphaBackgroundMask(
+  image: RgbaImage,
+  opaqueAlpha = 128,
+  fringeAlpha = 250,
+): Mask {
+  const { width, height } = image;
+  const mask = createMask(width, height);
+  const size = width * height;
+  if (size === 0) return mask;
+
+  const queue = new Int32Array(size);
+  let head = 0;
+  let tail = 0;
+  for (let i = 0; i < size; i++) {
+    if (image.data[i * 4 + 3] < opaqueAlpha) {
+      mask.data[i] = 1;
+      queue[tail++] = i;
+    }
+  }
+
+  const grow = (index: number): void => {
+    if (mask.data[index] !== 0 || image.data[index * 4 + 3] >= fringeAlpha) return;
+    mask.data[index] = 1;
+    queue[tail++] = index;
+  };
+  while (head < tail) {
+    const index = queue[head++];
+    const y = (index / width) | 0;
+    const x = index - y * width;
+    if (x > 0) grow(index - 1);
+    if (x + 1 < width) grow(index + 1);
+    if (y > 0) grow(index - width);
+    if (y + 1 < height) grow(index + width);
+  }
+  return mask;
+}
+
+export interface FringeOptions {
+  /**
+   * Pixels per boundary pixel above which a component is a shape rather than a
+   * ribbon. A ribbon of width w has a ratio of roughly w/2.
+   */
+  maxThickness: number;
+}
+
+export interface FringeResult {
+  background: Mask;
+  /** Palette entries that lost components to the ground. */
+  absorbed: Set<number>;
+}
+
+/** Share of a fringe component's boundary that must touch the ground. */
+const GROUND_HUG = 0.35;
+/** Ribbons can stack one on another; each pass peels the outermost. */
+const FRINGE_PASSES = 3;
+
+/**
+ * Absorbs anti-alias ribbons into the ground.
+ *
+ * Quantization turns the blend pixels along a silhouette into their own thin
+ * components, which survive the border flood and come back as halo rings. A
+ * same-index 8-connected component joins the background only when all three
+ * hold: it hugs the ground (at least `GROUND_HUG` of its boundary touches
+ * background), it is thin (`maxThickness`), and its colour sits *between* the
+ * ground and its dominant foreground neighbour. A dark keyline on a white page
+ * fails the betweenness test — black is farther from white than any of its
+ * neighbours — and is never touched, which is why this absorbs components
+ * instead of dilating the background over everything near it.
+ */
+export function absorbFringeComponents(
+  indices: Uint8Array,
+  width: number,
+  height: number,
+  palette: readonly ThreadColor[],
+  ground: Rgb,
+  background: Mask,
+  options: FringeOptions,
+): FringeResult {
+  const result = cloneMask(background);
+  const absorbed = new Set<number>();
+  const groundColor = thread(ground[0], ground[1], ground[2]);
+  for (let pass = 0; pass < FRINGE_PASSES; pass++) {
+    if (absorbFringePass(indices, width, height, palette, groundColor, result, absorbed, options) === 0) {
+      break;
+    }
+  }
+  return { background: result, absorbed };
+}
+
+function absorbFringePass(
+  indices: Uint8Array,
+  width: number,
+  height: number,
+  palette: readonly ThreadColor[],
+  groundColor: ThreadColor,
+  ground: Mask,
+  absorbed: Set<number>,
+  options: FringeOptions,
+): number {
+  const size = width * height;
+  const labels = new Int32Array(size).fill(-1);
+  const order = new Int32Array(size);
+  const stack = new Int32Array(size);
+  const componentStart: number[] = [];
+  const componentSize: number[] = [];
+  let cursor = 0;
+
+  for (let start = 0; start < size; start++) {
+    if (ground.data[start] !== 0 || labels[start] !== -1) continue;
+    const label = componentStart.length;
+    const index = indices[start];
+    componentStart.push(cursor);
+    let top = 0;
+    stack[top++] = start;
+    labels[start] = label;
+    while (top > 0) {
+      const at = stack[--top];
+      order[cursor++] = at;
+      const y = (at / width) | 0;
+      const x = at - y * width;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const neighbour = ny * width + nx;
+          if (ground.data[neighbour] !== 0 || labels[neighbour] !== -1) continue;
+          if (indices[neighbour] !== index) continue;
+          labels[neighbour] = label;
+          stack[top++] = neighbour;
+        }
+      }
+    }
+    componentSize.push(cursor - componentStart[label]);
+  }
+
+  const votes = new Int32Array(palette.length);
+  let changed = 0;
+  for (let label = 0; label < componentSize.length; label++) {
+    const start = componentStart[label];
+    const end = start + componentSize[label];
+
+    votes.fill(0);
+    let boundary = 0;
+    let groundBoundary = 0;
+    for (let i = start; i < end; i++) {
+      const at = order[i];
+      const y = (at / width) | 0;
+      const x = at - y * width;
+      let onBoundary = false;
+      let onGround = false;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) {
+            onBoundary = true;
+            continue;
+          }
+          const neighbour = ny * width + nx;
+          if (labels[neighbour] === label) continue;
+          onBoundary = true;
+          if (ground.data[neighbour] !== 0) onGround = true;
+          else votes[indices[neighbour]]++;
+        }
+      }
+      if (onBoundary) boundary++;
+      if (onGround) groundBoundary++;
+    }
+
+    if (boundary === 0) continue; // The component is the whole image.
+    if (groundBoundary / boundary < GROUND_HUG) continue;
+    if (componentSize[label] / boundary > options.maxThickness) continue;
+
+    // The dominant foreground neighbour is what the ribbon blends toward. A
+    // component with no foreground neighbour at all — a fleck floating in the
+    // ground — is left for `reassignSmallComponents` to judge by size.
+    let best = -1;
+    let bestVotes = 0;
+    for (let index = 0; index < votes.length; index++) {
+      if (votes[index] > bestVotes) {
+        best = index;
+        bestVotes = votes[index];
+      }
+    }
+    if (best < 0) continue;
+
+    const own = palette[indices[order[start]]];
+    const neighbourDistance = threadDistance(palette[best], groundColor);
+    if (threadDistance(own, groundColor) >= neighbourDistance) continue;
+    if (threadDistance(own, palette[best]) >= neighbourDistance) continue;
+
+    for (let i = start; i < end; i++) ground.data[order[i]] = 1;
+    absorbed.add(indices[order[start]]);
+    changed++;
+  }
+  return changed;
 }
 
 /**
