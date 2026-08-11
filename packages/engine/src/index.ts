@@ -51,6 +51,7 @@ export {
   frameAngleOf,
   frameCentre,
   frameCentrePoint,
+  frameContainsPoint,
   handleAtPoint,
   handlePoint,
   handlePointInFrame,

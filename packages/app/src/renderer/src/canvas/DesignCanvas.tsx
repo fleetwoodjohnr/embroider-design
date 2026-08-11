@@ -3,6 +3,7 @@ import {
   createTextLayer,
   cursorFor,
   ellipse,
+  frameContainsPoint,
   handleAtPoint,
   instantiateShape,
   mmToUnits,
@@ -248,11 +249,21 @@ export function DesignCanvas(): JSX.Element {
     const up = (event: KeyboardEvent): void => {
       if (event.code === 'Space') spaceRef.current = false;
     };
+    // The keyup never arrives when focus leaves mid-hold — Alt-Tab, a native
+    // menu, a dialog — and a stuck flag turns every later drag into a pan.
+    // (`window.document`: plain `document` here is the design document.)
+    const reset = (): void => {
+      spaceRef.current = false;
+    };
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
+    window.addEventListener('blur', reset);
+    window.document.addEventListener('visibilitychange', reset);
     return () => {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', reset);
+      window.document.removeEventListener('visibilitychange', reset);
     };
   }, []);
 
@@ -277,9 +288,23 @@ export function DesignCanvas(): JSX.Element {
    * it used to be a full `HANDLE_SIZE` either side, a box twice the size of the
    * handle you can see, which meant clicks that visibly landed on the object
    * started a resize instead of a move.
+   *
+   * On a selection smaller on screen than its own handles, even that zone
+   * blankets the whole object and no press could ever start a move. There, a
+   * press inside the box means "move it" — resizing is still available just
+   * outside the corners, and grows back as soon as the user zooms in.
    */
-  const handleAt = (point: Point, frame: SelectionFrame): HandleId | null =>
-    handleAtPoint(frame, point, (HANDLE_SIZE / 2 + 2) / view.zoom, rotateGapFor(view));
+  const SMALL_FRAME_PX = HANDLE_SIZE * 3;
+  const handleAt = (point: Point, frame: SelectionFrame): HandleId | null => {
+    const handle = handleAtPoint(frame, point, (HANDLE_SIZE / 2 + 2) / view.zoom, rotateGapFor(view));
+    if (!handle || handle === 'rotate') return handle;
+    const width = (frame.bounds.maxX - frame.bounds.minX) * view.zoom;
+    const height = (frame.bounds.maxY - frame.bounds.minY) * view.zoom;
+    if (width < SMALL_FRAME_PX && height < SMALL_FRAME_PX && frameContainsPoint(frame, point)) {
+      return null;
+    }
+    return handle;
+  };
 
   /**
    * Shows what the handle under the pointer would do.

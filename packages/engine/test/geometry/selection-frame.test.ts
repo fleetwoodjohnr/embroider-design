@@ -3,6 +3,7 @@ import {
   cursorFor,
   frameAngleOf,
   frameCentrePoint,
+  frameContainsPoint,
   handleAtPoint,
   handlePoint,
   RESIZE_HANDLES,
@@ -135,6 +136,44 @@ describe('handles', () => {
     expect(handleAtPoint(squat, { x: 0, y: 0 }, 8)).toBe('nw');
   });
 
+  describe('on a degenerate frame', () => {
+    /*
+     * A layer drawn as a line has no extent on one axis, which collapses every
+     * handle on that axis onto the line itself. Testing them all meant any
+     * press on the line hit the nw/n/ne stack and started a resize — which is
+     * how lines became impossible to drag anywhere. Only the end handles are
+     * offered now; the middle falls through for the caller to turn into a move.
+     */
+    const line: SelectionFrame = { angle: 0, bounds: { minX: 0, minY: 30, maxX: 100, maxY: 30 } };
+
+    it('offers a horizontal line its ends but never blankets its body', () => {
+      expect(handleAtPoint(line, { x: 0, y: 30 }, 6, 40)).toBe('w');
+      expect(handleAtPoint(line, { x: 100, y: 31 }, 6, 40)).toBe('e');
+      expect(handleAtPoint(line, { x: 50, y: 30 }, 6, 40)).toBeNull();
+      expect(handleAtPoint(line, { x: 30, y: 32 }, 6, 40)).toBeNull();
+    });
+
+    it('keeps the rotate handle reachable above the line', () => {
+      expect(handleAtPoint(line, { x: 50, y: -10 }, 6, 40)).toBe('rotate');
+    });
+
+    it('offers a vertical line its ends as n and s', () => {
+      const vertical: SelectionFrame = {
+        angle: 0,
+        bounds: { minX: 20, minY: 0, maxX: 20, maxY: 100 },
+      };
+      expect(handleAtPoint(vertical, { x: 20, y: 0 }, 6, 40)).toBe('n');
+      expect(handleAtPoint(vertical, { x: 20, y: 100 }, 6, 40)).toBe('s');
+      expect(handleAtPoint(vertical, { x: 20, y: 50 }, 6, 40)).toBeNull();
+    });
+
+    it('offers a single point only its rotation', () => {
+      const dot: SelectionFrame = { angle: 0, bounds: { minX: 5, minY: 5, maxX: 5, maxY: 5 } };
+      expect(handleAtPoint(dot, { x: 5, y: 5 }, 6, 40)).toBeNull();
+      expect(handleAtPoint(dot, { x: 5, y: -35 }, 6, 40)).toBe('rotate');
+    });
+  });
+
   it('holds the rotate handle at the gap the caller asks for', () => {
     /*
      * The default gap is a fraction of the frame's height, which puts the
@@ -147,6 +186,23 @@ describe('handles', () => {
     expect(handleAtPoint(squat, { x: 6, y: -40 }, 8, 40)).toBe('rotate');
     // Far enough out that the corners are unaffected.
     expect(handleAtPoint(squat, { x: 0, y: 0 }, 8, 40)).toBe('nw');
+  });
+});
+
+describe('frameContainsPoint', () => {
+  it('tests the frame box in document space', () => {
+    expect(frameContainsPoint(BOX, { x: 50, y: 30 })).toBe(true);
+    expect(frameContainsPoint(BOX, { x: 0, y: 0 })).toBe(true);
+    expect(frameContainsPoint(BOX, { x: 101, y: 30 })).toBe(false);
+    expect(frameContainsPoint(BOX, { x: 50, y: -1 })).toBe(false);
+  });
+
+  it('follows the frame when it is rotated', () => {
+    const frame = tilted(Math.PI / 2);
+    // The frame-space centre (50, 30), a quarter turn later.
+    expect(frameContainsPoint(frame, { x: -30, y: 50 })).toBe(true);
+    // Where the centre used to be is outside the turned frame.
+    expect(frameContainsPoint(frame, { x: 50, y: 30 })).toBe(false);
   });
 });
 

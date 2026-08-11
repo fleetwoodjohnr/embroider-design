@@ -207,6 +207,13 @@ export function handlePoint(
  * tolerance of each other and the corner would otherwise be unreachable.
  * Rotate comes last for the same reason in reverse: it lives outside the box,
  * so it only ever wins where nothing else is competing.
+ *
+ * A frame with no extent on an axis collapses every handle on that axis onto
+ * the selection itself — a horizontal line wears `nw`, `n` and `ne` on its own
+ * body — and testing them would blanket the object so that every press resized
+ * it and none could ever move it. Only the handles that still mean something
+ * are offered: the ends of a line stretch it, its middle is left for the
+ * caller's own hit test to turn into a move.
  */
 export function handleAtPoint(
   frame: SelectionFrame,
@@ -214,7 +221,16 @@ export function handleAtPoint(
   tolerance: number,
   rotateGap?: number,
 ): HandleId | null {
-  const order: HandleId[] = ['nw', 'ne', 'se', 'sw', 'n', 'e', 's', 'w', 'rotate'];
+  const degenerateX = frame.bounds.maxX - frame.bounds.minX <= DEGENERATE;
+  const degenerateY = frame.bounds.maxY - frame.bounds.minY <= DEGENERATE;
+  const order: readonly HandleId[] =
+    degenerateX && degenerateY
+      ? ['rotate']
+      : degenerateY
+        ? ['w', 'e', 'rotate']
+        : degenerateX
+          ? ['n', 's', 'rotate']
+          : ['nw', 'ne', 'se', 'sw', 'n', 'e', 's', 'w', 'rotate'];
   for (const handle of order) {
     const at = handlePoint(frame, handle, rotateGap);
     if (Math.abs(at.x - point.x) <= tolerance && Math.abs(at.y - point.y) <= tolerance) {
@@ -222,6 +238,17 @@ export function handleAtPoint(
     }
   }
   return null;
+}
+
+/** Whether a document-space point lies inside the frame's own box. */
+export function frameContainsPoint(frame: SelectionFrame, point: Point): boolean {
+  const local = applyToPoint(rotation(-frame.angle), point);
+  return (
+    local.x >= frame.bounds.minX &&
+    local.x <= frame.bounds.maxX &&
+    local.y >= frame.bounds.minY &&
+    local.y <= frame.bounds.maxY
+  );
 }
 
 /** The handle a scale drag pivots about — the one diagonally opposite. */
