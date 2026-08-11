@@ -71,7 +71,13 @@ shortcut is the answer. If you want to launch it from a terminal anyway:
   and what size would.
 - Image import with automatic digitizing: colour quantization, background
   removal, despeckling, contour tracing, and per-region fill/satin generation,
-  with a live preview of the trace before you commit it
+  with a live preview of the trace before you commit it. Traces come out as
+  **smooth curves, not pixel staircases**: a small image is upscaled before it
+  is traced and every contour is corner-smoothed on its way out. The background
+  comes off clean too — a transparent PNG's own alpha channel is trusted
+  outright, so a white subject on a transparent page survives, and the blend
+  rim an image keeps around its shapes goes with the ground instead of
+  surviving as a halo ring
 - **Import a whole sheet of icons at once.** Point it at a page of clip-art —
   the kind sold as thirty little drawings in rows — and it finds each drawing,
   cuts it out and rebuilds it as a proper multi-layer shape in your library,
