@@ -29,7 +29,7 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 680,
     show: false,
-    backgroundColor: '#1b1d21',
+    backgroundColor: '#eee8de',
     title: 'Embroider Design',
     autoHideMenuBar: false,
     webPreferences: {

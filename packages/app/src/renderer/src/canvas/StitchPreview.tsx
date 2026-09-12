@@ -5,7 +5,8 @@ import {
   type CompileResult,
 } from '@embroider-design/engine';
 import { useDocumentStore } from '../state/document-store.js';
-import { DARK_THEME, drawHoop, toDocument } from './render.js';
+import { useUiStore } from '../state/ui-store.js';
+import { DARK_THEME, LIGHT_THEME, drawHoop, toDocument } from './render.js';
 import { drawPattern } from './preview-render.js';
 
 /**
@@ -35,6 +36,8 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
   const document = useDocumentStore((state) => state.document);
   const view = useDocumentStore((state) => state.view);
   const showGrid = useDocumentStore((state) => state.showGrid);
+  const themeName = useUiStore((state) => state.theme);
+  const theme = themeName === 'dark' ? DARK_THEME : LIGHT_THEME;
   const store = useDocumentStore;
 
   const total = compiled?.pattern.stitches.length ?? 0;
@@ -78,9 +81,9 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
     const context = canvas.getContext('2d');
     if (!context) return;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.fillStyle = DARK_THEME.background;
+    context.fillStyle = theme.background;
     context.fillRect(0, 0, width, height);
-    drawHoop(context, view, document, DARK_THEME, showGrid);
+    drawHoop(context, view, document, theme, showGrid);
 
     if (compiled) {
       drawPattern(context, view, compiled.pattern, {
@@ -90,7 +93,7 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
         showNeedle: playing || position < total,
       });
     }
-  }, [compiled, view, document, showGrid, showJumps, position, visibleBlocks, playing, total]);
+  }, [compiled, view, document, showGrid, showJumps, position, visibleBlocks, playing, total, theme]);
 
   useEffect(() => {
     draw();

@@ -70,6 +70,17 @@ export const DARK_THEME: CanvasTheme = {
   outsideHoop: 'rgba(214, 69, 69, 0.10)',
 };
 
+export const LIGHT_THEME: CanvasTheme = {
+  background: '#eee8de',
+  hoop: '#9d8f82',
+  hoopFill: '#fffdf9',
+  grid: '#eee8df',
+  gridMajor: '#d9cfc3',
+  selection: '#08766a',
+  handle: '#ffffff',
+  outsideHoop: 'rgba(184, 75, 64, 0.08)',
+};
+
 export function toScreen(view: ViewTransform, point: Point): Point {
   return { x: point.x * view.zoom + view.panX, y: point.y * view.zoom + view.panY };
 }

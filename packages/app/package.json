@@ -1,9 +1,10 @@
 {
   "name": "@embroider-design/app",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Embroider Design desktop application (Electron + React).",
   "license": "MIT",
+  "repository": "https://github.com/fleetwoodjohnr/embroider-design.git",
   "main": "./out/main/index.js",
   "author": "Embroider Design contributors",
   "scripts": {
@@ -12,8 +13,10 @@
     "typecheck:web": "tsc -p tsconfig.web.json --noEmit --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "build": "npm run typecheck && electron-vite build",
+    "icon": "node scripts/make-icon.mjs",
     "start": "electron-vite preview",
-    "package": "npm run build && electron-builder --win"
+    "package": "npm run build && electron-builder --win",
+    "test": "vitest run test"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.1",
@@ -33,6 +36,7 @@
     "electron-builder": "^24.13.3",
     "electron-vite": "^2.3.0",
     "typescript": "^5.5.4",
+    "vitest": "^2.0.5",
     "vite": "^5.4.2"
   }
 }

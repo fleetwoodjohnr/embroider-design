@@ -10,7 +10,7 @@ import { checkForUpdatesInteractive } from './updater.js';
  * whether a design has unsaved changes.
  */
 
-const HELP_URL = 'https://github.com/atlas-navigate/embroider-design';
+const HELP_URL = 'https://github.com/fleetwoodjohnr/embroider-design';
 
 export function buildMenu(getWindow: () => BrowserWindow | null): Menu {
   const send = (command: MenuCommand) => (): void => {
@@ -45,6 +45,9 @@ export function buildMenu(getWindow: () => BrowserWindow | null): Menu {
     {
       label: '&Edit',
       submenu: [
+        { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: send('undo') },
+        { label: 'Redo', accelerator: 'CmdOrCtrl+Shift+Z', click: send('redo') },
+        { type: 'separator' },
         // Deliberately not `role: 'selectAll'`. That role is Chromium's *text*
         // select-all, and having it here meant Ctrl+A was swallowed before the
         // renderer ever saw the key — selecting every layer was impossible.

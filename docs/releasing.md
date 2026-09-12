@@ -1,6 +1,6 @@
 # Releasing and automatic updates
 
-The installed app checks `github.com/atlas-navigate/embroider-design` for a new
+The installed app checks `github.com/fleetwoodjohnr/embroider-design` for a new
 release **every 30 minutes**, downloads it in the background, and offers to
 restart. This document is how you make a release it can find.
 
@@ -32,7 +32,7 @@ tests, builds, and publishes with `electron-builder --publish always`.
    `packages/app/package.json`'s `version`, so that is the field that matters:
 
    ```powershell
-   npm version 0.5.0 --workspace @embroider-design/app --no-git-tag-version
+   npm version 0.8.0 --workspace @embroider-design/app --no-git-tag-version
    ```
 
    Keep the root `package.json` in step by hand if you want them to match; only
@@ -43,10 +43,10 @@ tests, builds, and publishes with `electron-builder --publish always`.
 2. **Commit, tag and push:**
 
    ```powershell
-   git commit -am "Ship 0.5.0"
+   git commit -am "Ship 0.8.0"
    git push origin main
-   git tag v0.5.0
-   git push origin v0.5.0
+   git tag v0.8.0
+   git push origin v0.8.0
    ```
 
    The tag is what starts the build. Pushing the commit alone releases nothing.
@@ -55,14 +55,14 @@ tests, builds, and publishes with `electron-builder --publish always`.
 
    ```powershell
    gh run watch
-   gh release view v0.5.0
+   gh release view v0.8.0
    ```
 
    The release must carry three assets:
 
    | File | Why it matters |
    |---|---|
-   | `Embroider-Design-0.5.0-setup.exe` | the installer users download |
+   | `Embroider-Design-0.8.0-setup.exe` | the installer users download |
    | `latest.yml` | **the file the updater reads** — version, filename, SHA-512 |
    | `*.blockmap` | lets the updater download only the changed parts |
 
@@ -76,7 +76,7 @@ tests, builds, and publishes with `electron-builder --publish always`.
    symptom is silence rather than an error:
 
    ```powershell
-   Invoke-RestMethod 'https://api.github.com/repos/atlas-navigate/embroider-design/releases/latest'
+   Invoke-RestMethod 'https://api.github.com/repos/fleetwoodjohnr/embroider-design/releases/latest'
    ```
 
    If it did come out as a draft, publish it from the GitHub UI or
@@ -126,9 +126,9 @@ If CI is unavailable, or an installer is already sitting in
 `gh` uses your own login, so no token has to be created or stored:
 
 ```powershell
-gh release create v0.5.0 --target main --title "0.5.0" --notes-file notes.md `
-  "packages\app\release\Embroider-Design-0.5.0-setup.exe" `
-  "packages\app\release\Embroider-Design-0.5.0-setup.exe.blockmap" `
+gh release create v0.8.0 --target main --title "0.8.0" --notes-file notes.md `
+  "packages\app\release\Embroider-Design-0.8.0-setup.exe" `
+  "packages\app\release\Embroider-Design-0.8.0-setup.exe.blockmap" `
   "packages\app\release\latest.yml"
 ```
 
@@ -142,7 +142,7 @@ installer you uploaded, since that is the check `electron-updater` rejects a
 download over:
 
 ```powershell
-$h = Get-FileHash -Algorithm SHA512 packages\app\release\Embroider-Design-0.5.0-setup.exe
+$h = Get-FileHash -Algorithm SHA512 packages\app\release\Embroider-Design-0.8.0-setup.exe
 [Convert]::ToBase64String(([byte[]] -split ($h.Hash -replace '..', '0x$& ')))
 ```
 

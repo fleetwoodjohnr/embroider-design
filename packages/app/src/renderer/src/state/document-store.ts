@@ -81,11 +81,17 @@ interface DocumentState {
   view: ViewTransform;
   showPreview: boolean;
   showGrid: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
 
   setDocument(next: DesignDocument, options?: { dirty?: boolean }): void;
   replaceDocument(next: DesignDocument, filePath: string | null): void;
   newDocument(): void;
   markSaved(filePath: string): void;
+  undo(): void;
+  redo(): void;
+  beginHistoryGroup(): void;
+  endHistoryGroup(): void;
 
   addLayer(layer: Layer, select?: boolean): void;
   addLayers(layers: readonly Layer[], select?: boolean): void;
@@ -126,6 +132,14 @@ interface DocumentState {
 }
 
 const INITIAL_ZOOM = 0.35;
+const HISTORY_LIMIT = 100;
+
+let historyPast: DesignDocument[] = [];
+let historyFuture: DesignDocument[] = [];
+let applyingHistory = false;
+let resetHistoryOnNextDocument = false;
+let groupingHistory = false;
+let groupHasSnapshot = false;
 
 /** Keeps the primary selection and the selection list from ever disagreeing. */
 function selection(ids: readonly string[]): {
@@ -146,12 +160,15 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
   view: { zoom: INITIAL_ZOOM, panX: 40, panY: 40 },
   showPreview: false,
   showGrid: true,
+  canUndo: false,
+  canRedo: false,
 
   setDocument: (next, options) => {
     set({ document: next, dirty: options?.dirty ?? true });
   },
 
   replaceDocument: (next, filePath) => {
+    resetHistoryOnNextDocument = true;
     set({
       document: next,
       filePath,
@@ -161,6 +178,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
   },
 
   newDocument: () => {
+    resetHistoryOnNextDocument = true;
     set({
       document: createDesignDocument({ hoop: get().document.hoop }),
       filePath: null,
@@ -171,6 +189,50 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
 
   markSaved: (filePath) => {
     set({ filePath, dirty: false });
+  },
+
+  undo: () => {
+    const previous = historyPast.pop();
+    if (!previous) return;
+    const current = get();
+    historyFuture.push(current.document);
+    applyingHistory = true;
+    const availableIds = new Set(previous.layers.map((layer) => layer.id));
+    set({
+      document: previous,
+      dirty: true,
+      ...selection(current.selectedLayerIds.filter((id) => availableIds.has(id))),
+      canUndo: historyPast.length > 0,
+      canRedo: true,
+    });
+    applyingHistory = false;
+  },
+
+  redo: () => {
+    const next = historyFuture.pop();
+    if (!next) return;
+    const current = get();
+    historyPast.push(current.document);
+    applyingHistory = true;
+    const availableIds = new Set(next.layers.map((layer) => layer.id));
+    set({
+      document: next,
+      dirty: true,
+      ...selection(current.selectedLayerIds.filter((id) => availableIds.has(id))),
+      canUndo: true,
+      canRedo: historyFuture.length > 0,
+    });
+    applyingHistory = false;
+  },
+
+  beginHistoryGroup: () => {
+    groupingHistory = true;
+    groupHasSnapshot = false;
+  },
+
+  endHistoryGroup: () => {
+    groupingHistory = false;
+    groupHasSnapshot = false;
   },
 
   addLayer: (layer, select = true) => {
@@ -540,5 +602,29 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
     set((state) => ({ showGrid: !state.showGrid }));
   },
 }));
+
+// Record document snapshots centrally so every editor action participates in
+// undo/redo, including future actions that are added to the store. Rapid
+// pointer updates are coalesced into one gesture-sized history entry.
+useDocumentStore.subscribe((state, previous) => {
+  if (state.document === previous.document || applyingHistory) return;
+  if (resetHistoryOnNextDocument) {
+    historyPast = [];
+    historyFuture = [];
+    resetHistoryOnNextDocument = false;
+    groupHasSnapshot = false;
+  } else {
+    if (!groupingHistory || !groupHasSnapshot) {
+      historyPast.push(previous.document);
+      if (historyPast.length > HISTORY_LIMIT) historyPast.shift();
+      groupHasSnapshot = true;
+    }
+    historyFuture = [];
+  }
+  useDocumentStore.setState({
+    canUndo: historyPast.length > 0,
+    canRedo: historyFuture.length > 0,
+  });
+});
 
 export { DEFAULT_HOOP, documentBounds };

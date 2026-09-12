@@ -54,6 +54,8 @@ export type MenuCommand =
   | 'open'
   | 'save'
   | 'save-as'
+  | 'undo'
+  | 'redo'
   | 'import-image'
   | 'import-icon-sheet'
   | 'import-embroidery'

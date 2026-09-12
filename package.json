@@ -1,15 +1,16 @@
 {
   "name": "embroider-design",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "End-to-end embroidery CAD software: design shapes, text and image-based auto-digitized embroidery patterns, and export machine-ready files (Brother PES, DST, EXP, JEF, VP3, XXX).",
   "license": "MIT",
+  "repository": "https://github.com/fleetwoodjohnr/embroider-design.git",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
     "build": "npm run build -w @embroider-design/engine && npm run build -w @embroider-design/app",
-    "test": "npm run test -w @embroider-design/engine",
+    "test": "npm run test -w @embroider-design/engine && npm run build -w @embroider-design/engine && npm run test -w @embroider-design/app",
     "lint": "eslint . --ext .ts,.tsx",
     "typecheck": "npm run build -w @embroider-design/engine && npm run typecheck -w @embroider-design/app",
     "dev": "npm run build -w @embroider-design/engine && npm run dev -w @embroider-design/app",

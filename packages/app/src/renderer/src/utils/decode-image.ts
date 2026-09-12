@@ -32,7 +32,14 @@ export async function decodeRgbaImage(
   const blob = new Blob([ownBuffer(data)]);
   let bitmap: ImageBitmap;
   try {
-    bitmap = await createImageBitmap(blob);
+    // Honour camera/phone EXIF orientation and keep Chromium's full colour
+    // conversion. Importing the pixels at their native size avoids the soft,
+    // double-scaled edges produced by thumbnail-first tracing.
+    bitmap = await createImageBitmap(blob, {
+      imageOrientation: 'from-image',
+      premultiplyAlpha: 'default',
+      colorSpaceConversion: 'default',
+    });
   } catch {
     return null;
   }
@@ -50,7 +57,12 @@ export async function decodeRgbaImage(
   const thumb = document.createElement('canvas');
   thumb.width = Math.max(1, Math.round(bitmap.width * scale));
   thumb.height = Math.max(1, Math.round(bitmap.height * scale));
-  thumb.getContext('2d')?.drawImage(bitmap, 0, 0, thumb.width, thumb.height);
+  const thumbContext = thumb.getContext('2d');
+  if (thumbContext) {
+    thumbContext.imageSmoothingEnabled = true;
+    thumbContext.imageSmoothingQuality = 'high';
+    thumbContext.drawImage(bitmap, 0, 0, thumb.width, thumb.height);
+  }
   bitmap.close();
 
   return {
@@ -95,10 +107,10 @@ export async function rasterizeSvg(
     canvas.height = Math.max(1, Math.round(height * scale));
     const context = canvas.getContext('2d');
     if (!context) return null;
-    // White ground under the artwork, which is the page the tracer expects —
-    // the same flattening `compositeOn` would do with the alpha channel.
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
+    // Preserve transparency. The tracer understands alpha and can distinguish
+    // intentional white artwork from a synthetic white page background.
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
     context.drawImage(element, 0, 0, canvas.width, canvas.height);
     const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
 

@@ -56,6 +56,6 @@ nsis:
 # reads at runtime — so a build without this block simply cannot self-update.
 publish:
   - provider: github
-    owner: atlas-navigate
+    owner: fleetwoodjohnr
     repo: embroider-design
     releaseType: release

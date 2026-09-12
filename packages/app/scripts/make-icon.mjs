@@ -11,18 +11,23 @@ import { fileURLToPath } from 'node:url';
  * would be a much bigger cost than forty lines of zlib and CRC. Re-run with
  * `npm run icon -w @embroider-design/app` after changing the artwork below.
  *
- * The mark is a hoop with a satin stitch column running across it — the two
- * things this program is about.
+ * The mark is a hoop holding a small stitched flower: friendly enough for a
+ * maker's desktop, recognisable at taskbar size, and literal about what the
+ * program helps create.
  */
 
 const SIZE = 256;
 const CENTER = SIZE / 2;
+const CENTER_Y = 136;
 
-const BACKGROUND = [22, 24, 28, 255];
-const HOOP_OUTER = [90, 98, 112, 255];
-const HOOP_INNER = [30, 33, 40, 255];
-const THREAD = [76, 154, 255, 255];
-const THREAD_DARK = [40, 96, 170, 255];
+const BACKGROUND = [246, 237, 225, 255];
+const HOOP_OUTER = [34, 72, 66, 255];
+const HOOP_INNER = [255, 251, 244, 255];
+const FLOWER = [201, 81, 73, 255];
+const FLOWER_LIGHT = [230, 126, 111, 255];
+const LEAF = [55, 139, 121, 255];
+const LEAF_DARK = [35, 103, 90, 255];
+const GOLD = [218, 171, 72, 255];
 
 const pixels = new Uint8Array(SIZE * SIZE * 4);
 
@@ -43,7 +48,7 @@ function ringCoverage(x, y, radius, halfWidth) {
   for (let sy = 0; sy < 3; sy++) {
     for (let sx = 0; sx < 3; sx++) {
       const px = x + (sx + 0.5) / 3 - CENTER;
-      const py = y + (sy + 0.5) / 3 - CENTER;
+      const py = y + (sy + 0.5) / 3 - CENTER_Y;
       if (Math.abs(Math.hypot(px, py) - radius) <= halfWidth) hits++;
     }
   }
@@ -55,27 +60,73 @@ function discCoverage(x, y, radius) {
   for (let sy = 0; sy < 3; sy++) {
     for (let sx = 0; sx < 3; sx++) {
       const px = x + (sx + 0.5) / 3 - CENTER;
-      const py = y + (sy + 0.5) / 3 - CENTER;
+      const py = y + (sy + 0.5) / 3 - CENTER_Y;
       if (Math.hypot(px, py) <= radius) hits++;
     }
   }
   return hits / 9;
 }
 
-// Background.
-for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) put(x, y, BACKGROUND, 1);
+function roundedSquareCoverage(x, y, inset, radius) {
+  let hits = 0;
+  const lo = inset;
+  const hi = SIZE - inset;
+  for (let sy = 0; sy < 3; sy++) {
+    for (let sx = 0; sx < 3; sx++) {
+      const px = x + (sx + 0.5) / 3;
+      const py = y + (sy + 0.5) / 3;
+      const qx = Math.max(lo + radius - px, 0, px - (hi - radius));
+      const qy = Math.max(lo + radius - py, 0, py - (hi - radius));
+      if (px >= lo && px <= hi && py >= lo && py <= hi && Math.hypot(qx, qy) <= radius) hits++;
+    }
+  }
+  return hits / 9;
+}
+
+function ellipseCoverage(x, y, cx, cy, rx, ry, angle = 0) {
+  let hits = 0;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  for (let sy = 0; sy < 3; sy++) {
+    for (let sx = 0; sx < 3; sx++) {
+      const dx = x + (sx + 0.5) / 3 - cx;
+      const dy = y + (sy + 0.5) / 3 - cy;
+      const px = dx * cos + dy * sin;
+      const py = -dx * sin + dy * cos;
+      if ((px * px) / (rx * rx) + (py * py) / (ry * ry) <= 1) hits++;
+    }
+  }
+  return hits / 9;
+}
+
+// Warm rounded tile. Transparent corners keep the Windows icon from reading
+// as a generic square document.
+for (let y = 0; y < SIZE; y++) {
+  for (let x = 0; x < SIZE; x++) {
+    const coverage = roundedSquareCoverage(x, y, 9, 42);
+    if (coverage > 0) put(x, y, BACKGROUND, coverage);
+  }
+}
 
 // The fabric inside the hoop, then the hoop rings.
 for (let y = 0; y < SIZE; y++) {
   for (let x = 0; x < SIZE; x++) {
-    const inside = discCoverage(x, y, 96);
+    const inside = discCoverage(x, y, 88);
     if (inside > 0) put(x, y, HOOP_INNER, inside);
-    const outer = ringCoverage(x, y, 100, 7);
+    const outer = ringCoverage(x, y, 91, 7);
     if (outer > 0) put(x, y, HOOP_OUTER, outer);
-    const inner = ringCoverage(x, y, 84, 3);
+    const inner = ringCoverage(x, y, 79, 2.5);
     if (inner > 0) put(x, y, HOOP_OUTER, inner * 0.55);
   }
 }
+
+// Hoop screw and neck.
+for (let y = 26; y < 54; y++) {
+  for (let x = 106; x < 150; x++) {
+    if ((y >= 34 && x >= 112 && x < 144) || (y < 42 && y >= 27)) put(x, y, HOOP_OUTER, 1);
+  }
+}
+for (let y = 32; y < 37; y++) for (let x = 114; x < 142; x++) put(x, y, GOLD, 1);
 
 /**
  * A satin column: pairs of rails with the thread zig-zagging between them,
@@ -96,28 +147,46 @@ function drawSatinStitch(x0, y0, x1, y1, rgba) {
   }
 }
 
-// The column runs on a diagonal through the hoop; each stitch crosses it.
-const COLUMN_ANGLE = -Math.PI / 7;
-const COLUMN_LENGTH = 150;
-const COLUMN_HALF_WIDTH = 26;
-const STITCH_SPACING = 5;
+// A gently curved stem sewn as overlapping satin segments.
+let previous = { x: 128, y: 124 };
+for (let i = 1; i <= 18; i++) {
+  const t = i / 18;
+  const next = {
+    x: 128 + 23 * t * (1 - t),
+    y: 124 + 70 * t,
+  };
+  drawSatinStitch(previous.x, previous.y, next.x, next.y, i % 2 ? LEAF : LEAF_DARK);
+  previous = next;
+}
 
-const ux = Math.cos(COLUMN_ANGLE);
-const uy = Math.sin(COLUMN_ANGLE);
-const nx = -uy;
-const ny = ux;
+// Leaves and five clean petals, all inside the hoop contour.
+for (let y = 72; y < 190; y++) {
+  for (let x = 70; x < 188; x++) {
+    const leftLeaf = ellipseCoverage(x, y, 108, 157, 22, 10, -0.55);
+    const rightLeaf = ellipseCoverage(x, y, 148, 169, 22, 10, 0.55);
+    if (leftLeaf > 0) put(x, y, LEAF, leftLeaf);
+    if (rightLeaf > 0) put(x, y, LEAF_DARK, rightLeaf);
+    for (let petal = 0; petal < 5; petal++) {
+      const angle = -Math.PI / 2 + (petal * Math.PI * 2) / 5;
+      const cx = 128 + Math.cos(angle) * 27;
+      const cy = 104 + Math.sin(angle) * 27;
+      const coverage = ellipseCoverage(x, y, cx, cy, 24, 14, angle);
+      if (coverage > 0) put(x, y, petal % 2 ? FLOWER_LIGHT : FLOWER, coverage);
+    }
+    const centre = ellipseCoverage(x, y, 128, 104, 15, 15);
+    if (centre > 0) put(x, y, GOLD, centre);
+  }
+}
 
-for (let s = -COLUMN_LENGTH / 2; s <= COLUMN_LENGTH / 2; s += STITCH_SPACING) {
-  // Taper the ends, so it reads as a stroke rather than a bar.
-  const taper = 1 - Math.pow(Math.abs(s) / (COLUMN_LENGTH / 2), 3);
-  const half = COLUMN_HALF_WIDTH * taper;
-  const side = Math.round(s / STITCH_SPACING) % 2 === 0 ? 1 : -1;
-
-  const ax = CENTER + ux * s + nx * half * side;
-  const ay = CENTER + uy * s + ny * half * side;
-  const bx = CENTER + ux * (s + STITCH_SPACING) - nx * half * side;
-  const by = CENTER + uy * (s + STITCH_SPACING) - ny * half * side;
-  drawSatinStitch(ax, ay, bx, by, side > 0 ? THREAD : THREAD_DARK);
+// Visible thread rays make the flower read as embroidery even at 32 px.
+for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 8) {
+  drawSatinStitch(
+    128,
+    104,
+    128 + Math.cos(angle) * 12,
+    104 + Math.sin(angle) * 12,
+    [166, 113, 35, 255],
+  );
 }
 
 // --- PNG encoding

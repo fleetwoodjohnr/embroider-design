@@ -19,6 +19,7 @@ import { PET_SHAPES } from './pets.js';
 import { NAUTICAL_SHAPES } from './nautical.js';
 import { NATURE_SHAPES } from './nature.js';
 import { JEWISH_SHAPES } from './jewish.js';
+import { applyBoutiqueFinish } from './boutique-finish.js';
 
 /**
  * The catalogue, assembled.
@@ -26,7 +27,7 @@ import { JEWISH_SHAPES } from './jewish.js';
  * One module per category, concatenated in the order the categories are listed
  * in `types.ts`. Adding a category is a new file and one line here.
  */
-export const CATALOGUE: readonly LibraryShape[] = [
+const RAW_CATALOGUE: readonly LibraryShape[] = [
   ...BASIC_SHAPES,
   ...ARROW_SHAPES,
   ...STAR_BANNER_SHAPES,
@@ -48,3 +49,6 @@ export const CATALOGUE: readonly LibraryShape[] = [
   ...NATURE_SHAPES,
   ...JEWISH_SHAPES,
 ];
+
+/** The stable catalogue IDs and geometry, with the shared boutique finish applied. */
+export const CATALOGUE: readonly LibraryShape[] = RAW_CATALOGUE.map(applyBoutiqueFinish);

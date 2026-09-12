@@ -16,7 +16,7 @@ or install. Everything is in the one installer.
 ## Installing
 
 1. Go to the
-   [latest release](https://github.com/atlas-navigate/embroider-design/releases/latest)
+   [latest release](https://github.com/fleetwoodjohnr/embroider-design/releases/latest)
    and download **`Embroider-Design-<version>-setup.exe`** (about 99 MB).
 2. Double-click it.
 3. **Windows will warn you.** You will see a blue box saying *"Windows
@@ -45,25 +45,24 @@ If you would rather launch it from PowerShell:
 
 ## First run
 
-The app opens on an empty hoop. A reasonable first pass:
+The app opens on an empty hoop. Follow the four numbered steps on the left:
 
-1. Open the **Shapes** tab and pick something — search for "pumpkin", "snowman"
+1. Choose **Add**, then **Shapes**, and pick something — search for "pumpkin", "snowman"
    or "rings", or browse the categories. Click the canvas to drop it, or drag
-   to set its size.
-2. Or draw your own with the rectangle or ellipse tool, or press **T** and type
-   some text.
-3. In the **Settings** tab, pick a stitch type and adjust density. The design
+   to set its size. You can also import one image or a full sheet of icons from
+   **Artwork**; the recommended Stitch-ready clarity preset is selected for you.
+2. Choose **Edit** to arrange layers, set the hoop, and adjust stitch settings.
+   You can also draw with the toolbar or press **T** and type some text. The design
    re-stitches as you change it.
-4. Click **Stitch preview** to watch it sew, stitch by stitch, in order.
-5. Open the **Hoop** tab and confirm your design fits your machine's hoop.
-6. Go to **Export**, choose your machine's format, and save the file.
+3. Choose **Preview** to watch it sew, stitch by stitch, in order.
+4. Choose **Export**, pick your machine's format, and save the file.
 
 ## Shapes and icons
 
-There are 202 of them: the drawing shapes you would expect from a presentation
-tool, and seasonal icons for Halloween, Christmas, Valentine's, weddings,
-Easter, Thanksgiving, the 4th of July, birthdays, summer, school, pets, boats
-and nature.
+There are 227 of them: 86 precise drawing shapes plus 141 boutique-style themed
+icons for Halloween, Christmas, Valentine's, weddings, Easter, Thanksgiving,
+the 4th of July, birthdays, summer, school, pets, boats, nature and Jewish
+holidays.
 
 Icons made of several pieces — a snowman is body, hat, face, buttons, arms and
 a carrot nose — arrive as a **group**, already coloured and in a sensible
@@ -89,6 +88,7 @@ thin, so this matters more with them than with anything else.
 
 | Keys | What it does |
 |---|---|
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
 | `Ctrl+A` | Select every layer |
 | `Ctrl+Shift+A` or `Esc` | Deselect |
 | `Ctrl+G` / `Ctrl+Shift+G` | Group / ungroup the selection |

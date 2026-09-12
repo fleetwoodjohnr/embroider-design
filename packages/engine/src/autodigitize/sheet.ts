@@ -13,6 +13,7 @@ import {
   estimateBackgroundField,
   estimateCoarseField,
   MAX_AUTOMATIC_TOLERANCE,
+  pageBackground,
   type BackgroundField,
   type InkMaskResult,
 } from './sheet-background.js';
@@ -140,6 +141,9 @@ export interface SheetScan {
   noiseFloor: number;
   /** How many cells came back flagged as captions or stray marks. */
   labelCount: number;
+  /** 0-1 confidence that the automatic boxes represent separate icons. */
+  confidence: number;
+  warnings: string[];
 }
 
 export interface SheetScanOptions {
@@ -400,6 +404,29 @@ function cropRegion(
     }
   }
   return out;
+}
+
+/**
+ * Full-resolution crop for a box the user added or edited in the review UI.
+ * The box is in source pixels and receives a page-coloured safety margin.
+ */
+export function cropSheetSelection(
+  image: RgbaImage,
+  sourceBox: BoundingBox,
+  options: { padding?: number; background?: Rgb } = {},
+): RgbaImage {
+  const padding = Math.max(0, Math.round(options.padding ?? DEFAULT_PADDING));
+  const box = padded(
+    {
+      minX: Math.floor(sourceBox.minX),
+      minY: Math.floor(sourceBox.minY),
+      maxX: Math.ceil(sourceBox.maxX),
+      maxY: Math.ceil(sourceBox.maxY),
+    },
+    padding,
+  );
+  const source = hasTransparency(image) ? compositeOn(image) : image;
+  return cropRegion(source, box, options.background ?? pageBackground(source), () => false);
 }
 
 /** Not this cell's, and not the page's either: another icon, or a printed rule. */
@@ -677,6 +704,19 @@ export function scanIconSheet(image: RgbaImage, options: SheetScanOptions = {}):
     };
   });
 
+  const confidence = crowded
+    ? 0.1
+    : cells.length === 0
+      ? 0.25
+      : Math.max(0.35, Math.min(1, 0.94 - cells.filter((cell) => cell.likelyLabel).length / cells.length));
+  const warnings = crowded
+    ? ['The page has no readable background; review the boxes or use Grid.']
+    : cells.length === 0
+      ? ['No icons were detected. Try Grid or draw selection boxes manually.']
+      : confidence < 0.7
+        ? ['Some detected marks look like labels or decoration; review the selection.']
+        : [];
+
   return {
     cells,
     width: working.width,
@@ -692,6 +732,8 @@ export function scanIconSheet(image: RgbaImage, options: SheetScanOptions = {}):
     softToleranceUsed: ink.softThreshold,
     noiseFloor: ink.noiseFloor,
     labelCount: cells.filter((cell) => cell.likelyLabel).length,
+    confidence,
+    warnings,
   };
 }
 
@@ -774,6 +816,14 @@ export function sliceSheetGrid(
     softToleranceUsed: ink.softThreshold,
     noiseFloor: ink.noiseFloor,
     labelCount: 0,
+    confidence:
+      cells.length === 0 ? 0.25 : cells.length > 0 && untrimmed <= cells.length / 2 ? 0.9 : 0.45,
+    warnings:
+      cells.length === 0
+        ? ['No artwork was found in the selected grid.']
+        : untrimmed > cells.length / 2
+          ? ['Many grid cells touch their edges; review the row and column counts.']
+          : [],
   };
 }
 

@@ -1,21 +1,28 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
-  autoDigitizeImage,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
   createImageTraceLayer,
-  libraryShapeFromImage,
-  mergeSimilarColors,
-  mmToUnits,
-  scanIconSheet,
-  sliceSheetGrid,
   threadToHex,
   unitsToMm,
   type AutoDigitizeResult,
-  type LibraryShape,
-  type SheetScan,
+  type BoundingBox,
+  type ImageBackgroundMode,
+  type ImageTraceProfile,
+  type TraceRecommendation,
 } from '@embroider-design/engine';
 import { useDocumentStore } from '../state/document-store.js';
 import { useCustomShapeStore } from '../state/custom-shape-store.js';
-import { decodeRgbaImage, type DecodedImage } from '../utils/decode-image.js';
+import { decodeRgbaImage, rasterizeSvg, type DecodedImage } from '../utils/decode-image.js';
+import type {
+  ImageImportWorkerRequest,
+  ImageImportWorkerResponse,
+  SheetCellDescriptor,
+} from '../workers/image-import-types.js';
 import {
   CheckboxField,
   Field,
@@ -25,23 +32,11 @@ import {
   SliderField,
 } from '../components/controls.js';
 
-/**
- * Image import: one design, or a sheet of icons.
- *
- * The renderer decodes the file — the engine takes raw RGBA and knows nothing
- * about PNG — and then every control here re-runs the work so the user can see
- * what each one does. Colour count is the one that matters most: it is
- * literally the number of times they will have to rethread the machine.
- *
- * The two modes share this panel rather than getting a tab each. They share
- * the decode, the busy and error handling, and every trace control; what
- * differs is only whether the result becomes layers in the current design or
- * shapes in the library.
- */
-
 export type ImageImportMode = 'design' | 'sheet';
 
-/** Strips the extension, so "autumn-icons.jpg" suggests "autumn-icons". */
+type SheetResult = Extract<ImageImportWorkerResponse, { type: 'sheet-result' }>['scan'];
+type EditableCell = SheetCellDescriptor & { edited: boolean };
+
 function baseNameOf(fileName: string): string {
   return fileName.replace(/\.[^.]+$/, '').trim() || 'Icon';
 }
@@ -49,7 +44,46 @@ function baseNameOf(fileName: string): string {
 async function pickImage(): Promise<DecodedImage | null | 'unreadable'> {
   const file = await window.embroider.openImage();
   if (!file) return null;
-  return (await decodeRgbaImage(file.name, file.data)) ?? 'unreadable';
+  const decoded = file.name.toLowerCase().endsWith('.svg')
+    ? await rasterizeSvg(file.name, file.data, 1024)
+    : await decodeRgbaImage(file.name, file.data);
+  return decoded ?? 'unreadable';
+}
+
+function createImportWorker(): Worker {
+  return new Worker(new URL('../workers/image-import.worker.ts', import.meta.url), {
+    type: 'module',
+  });
+}
+
+function ProfilePicker({
+  value,
+  onChange,
+}: {
+  value: ImageTraceProfile;
+  onChange(value: ImageTraceProfile): void;
+}): JSX.Element {
+  return (
+    <div className="quality-picker">
+      <button
+        type="button"
+        className={value === 'stitch-ready' ? 'quality-card quality-card-active' : 'quality-card'}
+        onClick={() => onChange('stitch-ready')}
+      >
+        <strong>Stitch-ready clarity</strong>
+        <span>Clean edges, fewer tiny shapes, sensible thread changes</span>
+        <em>Recommended</em>
+      </button>
+      <button
+        type="button"
+        className={value === 'maximum-detail' ? 'quality-card quality-card-active' : 'quality-card'}
+        onClick={() => onChange('maximum-detail')}
+      >
+        <strong>Maximum detail</strong>
+        <span>Keeps finer artwork for large or intricate designs</span>
+      </button>
+    </div>
+  );
 }
 
 export function ImageImportPanel({
@@ -61,7 +95,7 @@ export function ImageImportPanel({
 }): JSX.Element {
   return (
     <>
-      <div className="segmented" role="tablist" aria-label="What the image is">
+      <div className="segmented" role="tablist" aria-label="Image import type">
         <button
           type="button"
           role="tab"
@@ -78,7 +112,7 @@ export function ImageImportPanel({
           className={mode === 'sheet' ? 'segment segment-active' : 'segment'}
           onClick={() => onModeChange('sheet')}
         >
-          Sheet of icons
+          Icon sheet
         </button>
       </div>
       {mode === 'design' ? <DesignImport /> : <SheetImport />}
@@ -90,86 +124,99 @@ function DesignImport(): JSX.Element {
   const addLayer = useDocumentStore((state) => state.addLayer);
   const hoop = useDocumentStore((state) => state.document.hoop);
   const layerCount = useDocumentStore((state) => state.document.layers.length);
-
   const [source, setSource] = useState<DecodedImage | null>(null);
   const [result, setResult] = useState<AutoDigitizeResult | null>(null);
+  const [recommendation, setRecommendation] = useState<TraceRecommendation | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
+  const [profile, setProfile] = useState<ImageTraceProfile>('stitch-ready');
+  const [autoColors, setAutoColors] = useState(true);
   const [colors, setColors] = useState(5);
-  const [removeBackground, setRemoveBackground] = useState(true);
-  const [mergeSimilar, setMergeSimilar] = useState(true);
+  const [backgroundMode, setBackgroundMode] = useState<ImageBackgroundMode>('auto');
   const [smoothing, setSmoothing] = useState(1);
+  const [mergeSimilar, setMergeSimilar] = useState(true);
   const [widthMm, setWidthMm] = useState(Math.round(hoop.widthMm * 0.7));
-
+  const [advanced, setAdvanced] = useState(false);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
+  const requestId = useRef(0);
 
-  const pickFile = async (): Promise<void> => {
+  const chooseFile = async (): Promise<void> => {
     const picked = await pickImage();
     if (picked === null) return;
     if (picked === 'unreadable') {
-      setError('That image could not be read.');
+      setError('That image could not be read. Try PNG, JPEG, WebP, BMP, GIF, or SVG.');
       return;
     }
-    setError(null);
     setSource(picked);
+    setError(null);
   };
 
-  const retrace = useCallback(() => {
+  useEffect(() => {
     if (!source) return;
+    const worker = createImportWorker();
+    const id = ++requestId.current;
     setBusy(true);
     setError(null);
-    // Let the "working" state paint before a long synchronous trace.
-    setTimeout(() => {
-      try {
-        let traced = autoDigitizeImage(source.image, {
-          targetWidth: mmToUnits(widthMm),
-          colors,
-          removeBackground,
-          morphology: smoothing,
-        });
-        if (mergeSimilar) traced = mergeSimilarColors(traced);
-        setResult(traced);
-      } catch (caught) {
-        setError(caught instanceof Error ? caught.message : 'Could not trace that image');
-        setResult(null);
-      } finally {
+    worker.onmessage = (event: MessageEvent<ImageImportWorkerResponse>) => {
+      const message = event.data;
+      if (message.id !== id) return;
+      if (message.type === 'design-result') {
+        setResult(message.result);
+        setRecommendation(message.recommendation);
         setBusy(false);
+        worker.terminate();
+      } else if (message.type === 'error') {
+        setResult(null);
+        setError(message.message);
+        setBusy(false);
+        worker.terminate();
       }
-    }, 0);
-  }, [source, widthMm, colors, removeBackground, smoothing, mergeSimilar]);
+    };
+    worker.onerror = () => {
+      if (requestId.current !== id) return;
+      setResult(null);
+      setError('The image processor could not start. Please try the image again.');
+      setBusy(false);
+      worker.terminate();
+    };
+    const request: ImageImportWorkerRequest = {
+      id,
+      type: 'trace-design',
+      image: source.image,
+      profile,
+      widthMm,
+      autoColors,
+      colors,
+      backgroundMode,
+      smoothing,
+      mergeSimilar,
+    };
+    worker.postMessage(request);
+    return () => worker.terminate();
+  }, [source, profile, widthMm, autoColors, colors, backgroundMode, smoothing, mergeSimilar]);
 
-  useEffect(() => {
-    retrace();
-  }, [retrace]);
-
-  // Draw the traced regions so the settings can be judged before committing.
   useEffect(() => {
     const canvas = previewRef.current;
     if (!canvas || !result) return;
     const width = canvas.clientWidth;
-    const height = Math.round((width * result.height) / Math.max(1, result.width));
+    const height = Math.max(80, Math.round((width * result.height) / Math.max(1, result.width)));
     const ratio = window.devicePixelRatio || 1;
     canvas.width = width * ratio;
     canvas.height = height * ratio;
     canvas.style.height = `${height}px`;
-
     const context = canvas.getContext('2d');
     if (!context) return;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
     const scale = width / result.width;
-
     for (const traced of result.colors) {
       context.fillStyle = threadToHex(traced.color);
       context.beginPath();
       for (const region of traced.regions) {
         for (const ring of [region.outer, ...region.holes]) {
           ring.forEach((point, index) => {
-            const x = point.x * scale;
-            const y = point.y * scale;
-            if (index === 0) context.moveTo(x, y);
-            else context.lineTo(x, y);
+            if (index === 0) context.moveTo(point.x * scale, point.y * scale);
+            else context.lineTo(point.x * scale, point.y * scale);
           });
           context.closePath();
         }
@@ -184,7 +231,7 @@ function DesignImport(): JSX.Element {
     for (const traced of result.colors) {
       addLayer(
         createImageTraceLayer(traced.regions, {
-          name: `${source.name} — ${traced.color.description ?? threadToHex(traced.color)}`,
+          name: `${baseNameOf(source.name)} — ${traced.color.description ?? threadToHex(traced.color)}`,
           index: index++,
           thread: traced.color,
           source: {
@@ -193,7 +240,13 @@ function DesignImport(): JSX.Element {
             width: source.image.width,
             height: source.image.height,
           },
-          traceOptions: { colors, removeBackground, smoothing, widthMm },
+          traceOptions: {
+            profile,
+            colors: autoColors ? (recommendation?.colors ?? colors) : colors,
+            backgroundMode,
+            smoothing,
+            widthMm,
+          },
         }),
         false,
       );
@@ -202,32 +255,24 @@ function DesignImport(): JSX.Element {
 
   return (
     <>
-      <PanelSection title="Import an image">
+      <PanelSection title="Choose artwork">
         <p className="muted small">
-          Photographs rarely embroider well; flat logos and line art do. Fewer colours means fewer
-          thread changes.
+          PNG, JPEG, WebP, BMP, GIF, and SVG are supported. Logos and flat illustrations make the
+          cleanest embroidery.
         </p>
-        <button type="button" className="primary" onClick={() => void pickFile()}>
-          Choose an image…
+        <button type="button" className="primary" onClick={() => void chooseFile()}>
+          Choose artwork…
         </button>
-        {source && <p className="muted small">{source.name}</p>}
+        {source && <p className="file-chip">{source.name}</p>}
         {error && <p className="warn small">{error}</p>}
       </PanelSection>
 
       {source && (
         <>
-          <PanelSection title="Trace settings">
-            <SliderField
-              label="Colours"
-              hint="One thread change each"
-              value={colors}
-              min={2}
-              max={12}
-              step={1}
-              onChange={setColors}
-            />
+          <PanelSection title="Choose the finish">
+            <ProfilePicker value={profile} onChange={setProfile} />
             <NumberField
-              label="Design width"
+              label="Finished width"
               unit="mm"
               value={widthMm}
               min={10}
@@ -236,59 +281,95 @@ function DesignImport(): JSX.Element {
               decimals={0}
               onChange={setWidthMm}
             />
-            <SliderField
-              label="Smoothing"
-              hint="Removes speckle and jagged edges"
-              value={smoothing}
-              min={0}
-              max={3}
-              step={1}
-              onChange={setSmoothing}
-            />
             <CheckboxField
-              label="Drop the background"
-              hint="Removes the colour around the edges"
-              checked={removeBackground}
-              onChange={setRemoveBackground}
+              label="Choose thread colours automatically"
+              hint="Balances clarity with fewer thread changes"
+              checked={autoColors}
+              onChange={setAutoColors}
             />
-            <CheckboxField
-              label="Merge near-identical colours"
-              hint="Saves a thread change for no visible loss"
-              checked={mergeSimilar}
-              onChange={setMergeSimilar}
-            />
+            {!autoColors && (
+              <SliderField
+                label="Thread colours"
+                value={colors}
+                min={2}
+                max={12}
+                onChange={setColors}
+              />
+            )}
+            <button
+              type="button"
+              className="link advanced-toggle"
+              onClick={() => setAdvanced(!advanced)}
+            >
+              {advanced ? 'Hide advanced settings' : 'Advanced settings'}
+            </button>
+            {advanced && (
+              <div className="advanced-settings">
+                <SelectField<ImageBackgroundMode>
+                  label="Background"
+                  value={backgroundMode}
+                  options={[
+                    { value: 'auto', label: 'Detect automatically' },
+                    { value: 'remove', label: 'Remove edge colour' },
+                    { value: 'keep', label: 'Keep everything' },
+                  ]}
+                  onChange={setBackgroundMode}
+                />
+                <SliderField
+                  label="Edge smoothing"
+                  value={smoothing}
+                  min={0}
+                  max={3}
+                  hint="Raise for noisy or compressed artwork"
+                  onChange={setSmoothing}
+                />
+                <CheckboxField
+                  label="Merge near-identical colours"
+                  checked={mergeSimilar}
+                  onChange={setMergeSimilar}
+                />
+              </div>
+            )}
           </PanelSection>
 
-          <PanelSection title="Preview">
-            {busy && <p className="muted small">Tracing…</p>}
-            <canvas ref={previewRef} className="trace-preview" />
+          <PanelSection title="Check before adding">
+            <div className="import-comparison">
+              <figure>
+                <img src={source.dataUrl} alt="Original artwork" />
+                <figcaption>Original</figcaption>
+              </figure>
+              <figure className="trace-result-frame">
+                <canvas ref={previewRef} className="trace-preview" />
+                <figcaption>{busy ? 'Tracing…' : 'Stitch preview'}</figcaption>
+              </figure>
+            </div>
             {result && (
               <>
                 <div className="trace-colors">
                   {result.colors.map((traced, index) => (
-                    <span key={index} className="trace-color">
-                      <span
-                        className="swatch"
-                        style={{ background: threadToHex(traced.color) }}
-                      />
+                    <span key={index} className="trace-color" title={traced.color.description}>
+                      <span className="swatch" style={{ background: threadToHex(traced.color) }} />
                       {(traced.coverage * 100).toFixed(0)}%
                     </span>
                   ))}
                 </div>
                 <p className="muted small">
-                  {result.colors.length} colours ·{' '}
-                  {result.colors.reduce((sum, entry) => sum + entry.regions.length, 0)} shapes ·{' '}
-                  {unitsToMm(result.width).toFixed(0)} x {unitsToMm(result.height).toFixed(0)} mm
-                  {result.droppedColors.length > 0 &&
-                    ` · ${result.droppedColors.length} colour(s) too small to keep`}
+                  {result.colors.length} thread colours ·{' '}
+                  {result.colors.reduce((sum, entry) => sum + entry.regions.length, 0)} clean shapes
+                  · {unitsToMm(result.width).toFixed(0)} × {unitsToMm(result.height).toFixed(0)} mm
                 </p>
+                {result.warnings.map((warning) => (
+                  <p key={warning} className="warn small">
+                    {warning}
+                  </p>
+                ))}
                 <button
                   type="button"
                   className="primary"
+                  disabled={busy || result.colors.length === 0}
                   onClick={addAsLayers}
-                  disabled={result.colors.length === 0}
                 >
-                  Add {result.colors.length} layer{result.colors.length === 1 ? '' : 's'}
+                  Add to design
                 </button>
               </>
             )}
@@ -299,45 +380,48 @@ function DesignImport(): JSX.Element {
   );
 }
 
-/** Marks a new collection in the destination list, rather than an existing one. */
-const NEW_COLLECTION = ' new';
+const NEW_COLLECTION = '\u0000new';
+
+interface DragState {
+  index: number;
+  mode: 'move' | 'resize' | 'create';
+  startX: number;
+  startY: number;
+  original: BoundingBox;
+}
 
 function SheetImport(): JSX.Element {
   const customShapes = useCustomShapeStore((state) => state.shapes);
   const saveMany = useCustomShapeStore((state) => state.saveMany);
-
   const [source, setSource] = useState<DecodedImage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
-
   const [detection, setDetection] = useState<'auto' | 'grid'>('auto');
   const [rows, setRows] = useState(4);
   const [columns, setColumns] = useState(4);
-  // Both of these are measured from the page unless the user takes them over.
-  // The measured value is almost always better than a number typed in — the
-  // right background tolerance differs by a factor of ten between a clean JPEG
-  // and a photograph of linen — so the slider starts disabled and showing what
-  // the scan decided, and unchecking Auto seeds it from there.
   const [autoSeparation, setAutoSeparation] = useState(true);
   const [separation, setSeparation] = useState(20);
   const [autoTolerance, setAutoTolerance] = useState(true);
   const [tolerance, setTolerance] = useState(28);
   const [minSize, setMinSize] = useState(4);
-
+  const [profile, setProfile] = useState<ImageTraceProfile>('stitch-ready');
+  const [autoColors, setAutoColors] = useState(true);
   const [colors, setColors] = useState(5);
-  const [smoothing, setSmoothing] = useState(1);
-  const [mergeSimilar, setMergeSimilar] = useState(true);
-
-  const [scan, setScan] = useState<SheetScan | null>(null);
+  const [backgroundMode, setBackgroundMode] = useState<ImageBackgroundMode>('auto');
+  const [scan, setScan] = useState<SheetResult | null>(null);
+  const [cells, setCells] = useState<EditableCell[]>([]);
   const [scanning, setScanning] = useState(false);
   const [excluded, setExcluded] = useState<ReadonlySet<number>>(new Set());
-
+  const [editBoxes, setEditBoxes] = useState(false);
+  const [selectedCell, setSelectedCell] = useState<number | null>(null);
   const [destination, setDestination] = useState<string>(NEW_COLLECTION);
   const [newCollection, setNewCollection] = useState('');
   const [baseName, setBaseName] = useState('Icon');
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
-
   const contactRef = useRef<HTMLCanvasElement | null>(null);
+  const requestId = useRef(0);
+  const drag = useRef<DragState | null>(null);
+  const importWorker = useRef<Worker | null>(null);
 
   const collections = useMemo(() => {
     const names = new Set<string>();
@@ -345,72 +429,87 @@ function SheetImport(): JSX.Element {
     return [...names].sort((a, b) => a.localeCompare(b));
   }, [customShapes]);
 
-  const pickFile = async (): Promise<void> => {
+  const chooseFile = async (): Promise<void> => {
     const picked = await pickImage();
     if (picked === null) return;
     if (picked === 'unreadable') {
-      setError('That image could not be read.');
+      setError('That image could not be read. Try PNG, JPEG, WebP, BMP, GIF, or SVG.');
       return;
     }
-    setError(null);
-    setStatus(null);
     setSource(picked);
-    setExcluded(new Set());
     setBaseName(baseNameOf(picked.name));
-    if (!newCollection.trim()) setNewCollection(baseNameOf(picked.name));
+    setNewCollection((current) => current || baseNameOf(picked.name));
+    setExcluded(new Set());
+    setStatus(null);
+    setError(null);
   };
 
-  // Re-scan whenever anything that changes where the cuts fall changes. The
-  // trace settings deliberately are *not* in here: they affect what each icon
-  // looks like, not how many there are, and re-scanning on them would make the
-  // contact sheet flicker for no reason.
   useEffect(() => {
     if (!source) {
       setScan(null);
+      setCells([]);
       return;
     }
-    setScanning(true);
-    let cancelled = false;
-    // Long enough that dragging a slider queues one scan rather than one per
-    // input event: a sheet takes the better part of a second to read.
-    const timer = setTimeout(() => {
-      try {
-        const options = {
-          ...(autoSeparation ? {} : { separation }),
-          ...(autoTolerance ? {} : { backgroundTolerance: tolerance }),
-          minCellFraction: minSize / 100,
-        };
-        const found =
-          detection === 'grid'
-            ? sliceSheetGrid(source.image, rows, columns, options)
-            : scanIconSheet(source.image, options);
-        if (cancelled) return;
-        setScan(found);
-        // Captions, headings and stray marks start unticked. Nothing is ever
-        // dropped for looking like one — a wrong guess has to cost a click.
-        setExcluded(new Set(found.cells.filter((cell) => cell.likelyLabel).map((cell) => cell.index)));
+    const worker = createImportWorker();
+    const id = ++requestId.current;
+    const timer = window.setTimeout(() => {
+      setScanning(true);
+      const request: ImageImportWorkerRequest = {
+        id,
+        type: 'scan-sheet',
+        image: source.image,
+        detection,
+        rows,
+        columns,
+        ...(autoSeparation ? {} : { separation }),
+        ...(autoTolerance ? {} : { backgroundTolerance: tolerance }),
+        minCellFraction: minSize / 100,
+      };
+      worker.postMessage(request);
+    }, 150);
+    worker.onmessage = (event: MessageEvent<ImageImportWorkerResponse>) => {
+      const message = event.data;
+      if (message.id !== id) return;
+      if (message.type === 'sheet-result') {
+        setScan(message.scan);
+        setCells(message.scan.cells.map((cell) => ({ ...cell, edited: false })));
+        setExcluded(
+          new Set(message.scan.cells.filter((cell) => cell.likelyLabel).map((cell) => cell.index)),
+        );
+        setScanning(false);
         setError(null);
-      } catch (caught) {
-        if (cancelled) return;
-        setScan(null);
-        setError(caught instanceof Error ? caught.message : 'That sheet could not be read');
-      } finally {
-        if (!cancelled) setScanning(false);
+        worker.terminate();
+      } else if (message.type === 'error') {
+        setError(message.message);
+        setScanning(false);
+        worker.terminate();
       }
-    }, 120);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
     };
-  }, [source, detection, rows, columns, autoSeparation, separation, autoTolerance, tolerance, minSize]);
+    worker.onerror = () => {
+      if (requestId.current !== id) return;
+      setError('The sheet processor could not start. Please try the sheet again.');
+      setScanning(false);
+      worker.terminate();
+    };
+    return () => {
+      clearTimeout(timer);
+      worker.terminate();
+    };
+  }, [
+    source,
+    detection,
+    rows,
+    columns,
+    autoSeparation,
+    separation,
+    autoTolerance,
+    tolerance,
+    minSize,
+  ]);
 
-  // The contact sheet: the page with every cell boxed and numbered. This is the
-  // checkpoint — "found twelve" and "found the right twelve" are different
-  // claims, and only looking at it separates them.
   useEffect(() => {
     const canvas = contactRef.current;
     if (!canvas || !scan || !source) return;
-
     const image = new Image();
     image.onload = () => {
       const width = canvas.clientWidth;
@@ -419,133 +518,248 @@ function SheetImport(): JSX.Element {
       canvas.width = width * ratio;
       canvas.height = height * ratio;
       canvas.style.height = `${height}px`;
-
       const context = canvas.getContext('2d');
       if (!context) return;
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
       context.clearRect(0, 0, width, height);
       context.drawImage(image, 0, 0, width, height);
-
       const scale = width / scan.width;
       context.lineWidth = 1.5;
-      context.font = '10px system-ui, sans-serif';
+      context.font = '600 10px system-ui, sans-serif';
       context.textBaseline = 'top';
-      for (const cell of scan.cells) {
+      for (const cell of cells) {
         const off = excluded.has(cell.index);
+        const active = selectedCell === cell.index;
         const x = cell.box.minX * scale;
         const y = cell.box.minY * scale;
         const w = (cell.box.maxX - cell.box.minX) * scale;
         const h = (cell.box.maxY - cell.box.minY) * scale;
         if (off) {
-          context.fillStyle = 'rgba(12, 14, 18, 0.6)';
+          context.fillStyle = 'rgba(35, 31, 28, 0.55)';
           context.fillRect(x, y, w, h);
         }
-        // A cell the scan took for a caption keeps its dashed amber outline
-        // after the user puts it back, so "this was left out for a reason"
-        // stays on the page instead of vanishing at the moment it is overruled.
         context.setLineDash(cell.likelyLabel ? [4, 3] : []);
-        context.strokeStyle = off ? '#8a8f98' : cell.likelyLabel ? '#e0a020' : '#4da3ff';
+        context.lineWidth = active ? 3 : 1.5;
+        context.strokeStyle = off ? '#77736f' : cell.likelyLabel ? '#c27a22' : '#0c8c7d';
         context.strokeRect(x, y, w, h);
-        context.fillStyle = off ? '#8a8f98' : cell.likelyLabel ? '#e0a020' : '#4da3ff';
-        context.fillText(String(cell.index + 1), x + 2, y + 2);
+        context.fillStyle = off ? '#77736f' : '#08766a';
+        context.fillText(String(cell.index + 1), x + 3, y + 3);
+        if (editBoxes && active) {
+          context.fillRect(x + w - 6, y + h - 6, 8, 8);
+        }
       }
       context.setLineDash([]);
     };
     image.src = source.dataUrl;
-  }, [scan, source, excluded]);
+  }, [scan, source, cells, excluded, editBoxes, selectedCell]);
 
-  const toggleCell = (event: MouseEvent<HTMLCanvasElement>): void => {
+  const canvasPoint = (
+    event: ReactPointerEvent<HTMLCanvasElement>,
+  ): { x: number; y: number } | null => {
     const canvas = contactRef.current;
-    if (!canvas || !scan) return;
+    if (!canvas || !scan) return null;
     const rect = canvas.getBoundingClientRect();
-    const x = ((event.clientX - rect.left) / rect.width) * scan.width;
-    const y = ((event.clientY - rect.top) / rect.height) * scan.height;
-    // Last match wins, so a small cell drawn inside a larger one is reachable.
-    const hit = [...scan.cells]
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * scan.width,
+      y: ((event.clientY - rect.top) / rect.height) * scan.height,
+    };
+  };
+
+  const hitCell = (x: number, y: number): EditableCell | undefined =>
+    [...cells]
       .reverse()
       .find(
         (cell) =>
-          x >= cell.box.minX && x < cell.box.maxX && y >= cell.box.minY && y < cell.box.maxY,
+          x >= cell.box.minX && x <= cell.box.maxX && y >= cell.box.minY && y <= cell.box.maxY,
       );
-    if (!hit) return;
-    setExcluded((current) => {
-      const next = new Set(current);
-      if (next.has(hit.index)) next.delete(hit.index);
-      else next.add(hit.index);
-      return next;
-    });
+
+  const pointerDown = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
+    const point = canvasPoint(event);
+    if (!point || !scan) return;
+    const hit = hitCell(point.x, point.y);
+    if (!editBoxes) {
+      if (!hit) return;
+      setExcluded((current) => {
+        const next = new Set(current);
+        if (next.has(hit.index)) next.delete(hit.index);
+        else next.add(hit.index);
+        return next;
+      });
+      return;
+    }
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (hit) {
+      setSelectedCell(hit.index);
+      const handle = Math.max(8, scan.width * 0.015);
+      const mode =
+        point.x > hit.box.maxX - handle && point.y > hit.box.maxY - handle ? 'resize' : 'move';
+      drag.current = {
+        index: hit.index,
+        mode,
+        startX: point.x,
+        startY: point.y,
+        original: hit.box,
+      };
+    } else {
+      const index = Math.max(-1, ...cells.map((cell) => cell.index)) + 1;
+      const box = { minX: point.x, minY: point.y, maxX: point.x + 1, maxY: point.y + 1 };
+      setCells((current) => [
+        ...current,
+        { index, box, sourceBox: box, pixelCount: 0, likelyLabel: false, edited: true },
+      ]);
+      setSelectedCell(index);
+      drag.current = { index, mode: 'create', startX: point.x, startY: point.y, original: box };
+    }
+  };
+
+  const pointerMove = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
+    const currentDrag = drag.current;
+    const point = canvasPoint(event);
+    if (!currentDrag || !point || !scan) return;
+    const clampX = (value: number): number => Math.max(0, Math.min(scan.width, value));
+    const clampY = (value: number): number => Math.max(0, Math.min(scan.height, value));
+    setCells((current) =>
+      current.map((cell) => {
+        if (cell.index !== currentDrag.index) return cell;
+        let box: BoundingBox;
+        if (currentDrag.mode === 'move') {
+          const width = currentDrag.original.maxX - currentDrag.original.minX;
+          const height = currentDrag.original.maxY - currentDrag.original.minY;
+          const minX = Math.max(
+            0,
+            Math.min(scan.width - width, currentDrag.original.minX + point.x - currentDrag.startX),
+          );
+          const minY = Math.max(
+            0,
+            Math.min(
+              scan.height - height,
+              currentDrag.original.minY + point.y - currentDrag.startY,
+            ),
+          );
+          box = { minX, minY, maxX: minX + width, maxY: minY + height };
+        } else if (currentDrag.mode === 'resize') {
+          box = {
+            minX: currentDrag.original.minX,
+            minY: currentDrag.original.minY,
+            maxX: Math.max(currentDrag.original.minX + 3, clampX(point.x)),
+            maxY: Math.max(currentDrag.original.minY + 3, clampY(point.y)),
+          };
+        } else {
+          box = {
+            minX: Math.min(currentDrag.startX, clampX(point.x)),
+            minY: Math.min(currentDrag.startY, clampY(point.y)),
+            maxX: Math.max(currentDrag.startX, clampX(point.x)),
+            maxY: Math.max(currentDrag.startY, clampY(point.y)),
+          };
+        }
+        const sourceBox = {
+          minX: Math.round(box.minX * (scan.sourceWidth / scan.width)),
+          minY: Math.round(box.minY * (scan.sourceHeight / scan.height)),
+          maxX: Math.round(box.maxX * (scan.sourceWidth / scan.width)),
+          maxY: Math.round(box.maxY * (scan.sourceHeight / scan.height)),
+        };
+        return { ...cell, box, sourceBox, edited: true };
+      }),
+    );
+  };
+
+  const pointerUp = (): void => {
+    drag.current = null;
   };
 
   const included = useMemo(
-    () => (scan ? scan.cells.filter((cell) => !excluded.has(cell.index)) : []),
-    [scan, excluded],
+    () =>
+      cells.filter(
+        (cell) =>
+          !excluded.has(cell.index) &&
+          cell.box.maxX - cell.box.minX >= 3 &&
+          cell.box.maxY - cell.box.minY >= 3,
+      ),
+    [cells, excluded],
   );
+  const targetCollection = destination === NEW_COLLECTION ? newCollection.trim() : destination;
 
-  const targetCollection =
-    destination === NEW_COLLECTION ? newCollection.trim() : destination;
-
-  const runImport = async (): Promise<void> => {
-    if (included.length === 0) return;
+  const runImport = (): void => {
+    if (!source || included.length === 0 || importing) return;
+    const worker = createImportWorker();
+    importWorker.current = worker;
+    const id = ++requestId.current;
     setImporting({ done: 0, total: included.length });
     setStatus(null);
     setError(null);
-
-    const shapes: LibraryShape[] = [];
-    let skipped = 0;
-    for (let i = 0; i < included.length; i++) {
-      // One icon per turn of the event loop. A sheet of thirty is thirty full
-      // traces, and doing them in one synchronous run freezes the window with
-      // no sign of progress.
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      try {
-        const shape = libraryShapeFromImage(included[i].crop(), {
-          name: `${baseName.trim() || 'Icon'} ${i + 1}`,
-          colors,
-          smoothing,
-          mergeSimilar,
-          ...(targetCollection ? { collection: targetCollection } : {}),
+    worker.onmessage = (event: MessageEvent<ImageImportWorkerResponse>) => {
+      const message = event.data;
+      if (message.id !== id) return;
+      if (message.type === 'sheet-progress') {
+        setImporting({ done: message.done, total: message.total });
+      } else if (message.type === 'sheet-imported') {
+        void saveMany(message.shapes).then((ok) => {
+          setImporting(null);
+          if (!ok) setError('Those icons could not be saved to your library.');
+          else
+            setStatus(
+              `Added ${message.shapes.length} icon${message.shapes.length === 1 ? '' : 's'}` +
+                (targetCollection ? ` to “${targetCollection}”` : '') +
+                (message.skipped ? ` · ${message.skipped} empty selection(s) skipped` : ''),
+            );
+          worker.terminate();
+          importWorker.current = null;
         });
-        if (shape) shapes.push(shape);
-        else skipped++;
-      } catch {
-        skipped++;
+      } else if (message.type === 'error') {
+        setImporting(null);
+        setError(message.message);
+        worker.terminate();
+        importWorker.current = null;
       }
-      setImporting({ done: i + 1, total: included.length });
-    }
-
-    const ok = await saveMany(shapes);
-    setImporting(null);
-    if (!ok) {
-      setError('Those icons could not be saved to your library.');
-      return;
-    }
-    setStatus(
-      `Added ${shapes.length} icon${shapes.length === 1 ? '' : 's'}` +
-        (targetCollection ? ` to “${targetCollection}”` : '') +
-        (skipped > 0 ? ` · ${skipped} had nothing to trace` : '') +
-        '. They are in the Shapes tab.',
-    );
+    };
+    worker.onerror = () => {
+      if (requestId.current !== id) return;
+      setImporting(null);
+      setError('The icon import stopped unexpectedly. Nothing was added.');
+      importWorker.current = null;
+      worker.terminate();
+    };
+    const request: ImageImportWorkerRequest = {
+      id,
+      type: 'import-sheet',
+      image: source.image,
+      detection,
+      rows,
+      columns,
+      ...(autoSeparation ? {} : { separation }),
+      ...(autoTolerance ? {} : { backgroundTolerance: tolerance }),
+      minCellFraction: minSize / 100,
+      selections: included.map((cell) => ({
+        detectedIndex: cell.index,
+        sourceBox: cell.sourceBox,
+        edited: cell.edited,
+      })),
+      profile,
+      autoColors,
+      colors,
+      backgroundMode,
+      baseName: baseName.trim() || 'Icon',
+      ...(targetCollection ? { collection: targetCollection } : {}),
+    };
+    worker.postMessage(request);
   };
 
   return (
     <>
-      <PanelSection title="Import a sheet of icons">
+      <PanelSection title="Choose an icon sheet">
         <p className="muted small">
-          A page of separate drawings, cut apart and added to your shape library one icon at a
-          time. Each icon is traced from the original file rather than from the preview, so it
-          keeps whatever detail the sheet had. Textured and photographed backgrounds are read as
-          well as plain white.
+          We find each drawing, keep its full source resolution, and add it as a reusable shape.
         </p>
-        <button type="button" className="primary" onClick={() => void pickFile()}>
+        <button type="button" className="primary" onClick={() => void chooseFile()}>
           Choose a sheet…
         </button>
-        {source && <p className="muted small">{source.name}</p>}
+        {source && <p className="file-chip">{source.name}</p>}
         {error && <p className="warn small">{error}</p>}
       </PanelSection>
 
       {source && (
         <>
-          <PanelSection title="Finding the icons">
+          <PanelSection title="Find the icons">
             <div className="segmented segmented-small">
               <button
                 type="button"
@@ -562,15 +776,13 @@ function SheetImport(): JSX.Element {
                 Grid
               </button>
             </div>
-
             {detection === 'grid' ? (
               <>
                 <NumberField
                   label="Rows"
                   value={rows}
                   min={1}
-                  max={20}
-                  step={1}
+                  max={30}
                   decimals={0}
                   onChange={setRows}
                 />
@@ -578,8 +790,7 @@ function SheetImport(): JSX.Element {
                   label="Columns"
                   value={columns}
                   min={1}
-                  max={20}
-                  step={1}
+                  max={30}
                   decimals={0}
                   onChange={setColumns}
                 />
@@ -587,139 +798,148 @@ function SheetImport(): JSX.Element {
             ) : (
               <>
                 <CheckboxField
-                  label="Work out the spacing"
-                  hint="Reads the rows and columns off the page itself"
+                  label="Measure spacing automatically"
                   checked={autoSeparation}
                   onChange={(next) => {
                     if (!next && scan) setSeparation(scan.separationUsed);
                     setAutoSeparation(next);
                   }}
                 />
-                <SliderField
-                  label="Joining distance"
-                  hint="Raise it to join one icon's pieces, lower it to split neighbours apart"
-                  value={autoSeparation && scan ? scan.separationUsed : separation}
-                  min={0}
-                  max={120}
-                  step={1}
-                  disabled={autoSeparation}
-                  format={(value) => `${value} px`}
-                  onChange={setSeparation}
-                />
+                {!autoSeparation && (
+                  <SliderField
+                    label="Joining distance"
+                    value={separation}
+                    min={0}
+                    max={120}
+                    format={(value) => `${value} px`}
+                    onChange={setSeparation}
+                  />
+                )}
               </>
             )}
             <CheckboxField
-              label="Work out the background"
-              hint="Measures the page's own texture instead of guessing"
+              label="Measure the page background"
               checked={autoTolerance}
               onChange={(next) => {
                 if (!next && scan) setTolerance(scan.toleranceUsed);
                 setAutoTolerance(next);
               }}
             />
+            {!autoTolerance && (
+              <SliderField
+                label="Background tolerance"
+                value={tolerance}
+                min={6}
+                max={96}
+                step={2}
+                onChange={setTolerance}
+              />
+            )}
             <SliderField
-              label="Background tolerance"
-              hint="How different from the page a pixel must be to count as drawing"
-              value={autoTolerance && scan ? scan.toleranceUsed : tolerance}
-              min={6}
-              max={96}
-              step={2}
-              disabled={autoTolerance}
-              onChange={setTolerance}
-            />
-            <SliderField
-              label="Smallest icon"
-              hint="Share of the other icons' size below which a mark is a stray"
+              label="Smallest mark to keep"
               value={minSize}
               min={1}
               max={25}
-              step={1}
               format={(value) => `${value}%`}
               onChange={setMinSize}
             />
           </PanelSection>
 
           <PanelSection
-            title="What was found"
+            title="Check every selection"
             action={
-              scan && scan.cells.length > 0 ? (
-                <span className="section-actions">
-                  <button type="button" className="link" onClick={() => setExcluded(new Set())}>
-                    All
-                  </button>
-                  <button
-                    type="button"
-                    className="link"
-                    onClick={() => setExcluded(new Set(scan.cells.map((cell) => cell.index)))}
-                  >
-                    None
-                  </button>
-                </span>
+              cells.length ? (
+                <button
+                  type="button"
+                  className={editBoxes ? 'small-button active' : 'small-button'}
+                  onClick={() => setEditBoxes(!editBoxes)}
+                >
+                  {editBoxes ? 'Done adjusting' : 'Adjust boxes'}
+                </button>
               ) : undefined
             }
           >
-            {scanning && <p className="muted small">Looking…</p>}
+            {scanning && <p className="muted small">Reading the sheet…</p>}
             <canvas
               ref={contactRef}
-              className="trace-preview contact-sheet"
-              onClick={toggleCell}
+              className={
+                editBoxes ? 'trace-preview contact-sheet editing' : 'trace-preview contact-sheet'
+              }
+              onPointerDown={pointerDown}
+              onPointerMove={pointerMove}
+              onPointerUp={pointerUp}
+              onPointerCancel={pointerUp}
             />
             <p className="muted small">
               {scan
-                ? `${included.length} of ${scan.cells.length} icon${scan.cells.length === 1 ? '' : 's'} selected`
+                ? `${included.length} of ${cells.length} selected · ${Math.round(scan.confidence * 100)}% detection confidence`
                 : 'Nothing found yet'}
-              . Click one to leave it out.
             </p>
-            {scan && scan.labelCount > 0 && (
-              <p className="muted small">
-                {scan.labelCount} look{scan.labelCount === 1 ? 's' : ''} like a caption, a heading
-                or a stray mark and {scan.labelCount === 1 ? 'is' : 'are'} left out. Click one to
-                put it back.
+            <p className="muted small">
+              {editBoxes
+                ? 'Drag a box to move it, drag its lower-right handle to resize it, or drag on empty space to add a missing icon.'
+                : 'Click a box to include or exclude it.'}
+            </p>
+            <div className="button-row">
+              <button type="button" className="link" onClick={() => setExcluded(new Set())}>
+                Select all
+              </button>
+              <button
+                type="button"
+                className="link"
+                onClick={() => setExcluded(new Set(cells.map((cell) => cell.index)))}
+              >
+                Select none
+              </button>
+              {editBoxes && selectedCell !== null && (
+                <button
+                  type="button"
+                  className="link danger-link"
+                  onClick={() => {
+                    setCells((current) => current.filter((cell) => cell.index !== selectedCell));
+                    setSelectedCell(null);
+                  }}
+                >
+                  Delete box
+                </button>
+              )}
+            </div>
+            {scan?.warnings.map((warning) => (
+              <p key={warning} className="warn small">
+                {warning}
               </p>
-            )}
-            {scan?.crowded && (
-              <p className="warn small">
-                The page has no readable background — the drawings and whatever they sit on run
-                together, so the icons cannot be told apart. Switch to Grid and give it the rows
-                and columns, or crop the sheet down to the artwork first.
-              </p>
-            )}
-            {scan && scan.cells.length === 0 && !scan.crowded && (
-              <p className="warn small">
-                No icons found. Try a lower background tolerance, or switch to Grid and give it
-                the rows and columns.
-              </p>
-            )}
+            ))}
           </PanelSection>
 
-          <PanelSection title="How each icon is traced">
-            <SliderField
-              label="Colours"
-              hint="One thread change each"
-              value={colors}
-              min={2}
-              max={8}
-              step={1}
-              onChange={setColors}
-            />
-            <SliderField
-              label="Smoothing"
-              hint="Raise it for a scanned or heavily compressed sheet"
-              value={smoothing}
-              min={0}
-              max={3}
-              step={1}
-              onChange={setSmoothing}
-            />
+          <PanelSection title="Choose the finish">
+            <ProfilePicker value={profile} onChange={setProfile} />
             <CheckboxField
-              label="Merge near-identical colours"
-              hint="Saves a thread change for no visible loss"
-              checked={mergeSimilar}
-              onChange={setMergeSimilar}
+              label="Choose colours automatically"
+              checked={autoColors}
+              onChange={setAutoColors}
+            />
+            {!autoColors && (
+              <SliderField
+                label="Thread colours"
+                value={colors}
+                min={2}
+                max={8}
+                onChange={setColors}
+              />
+            )}
+            <SelectField<ImageBackgroundMode>
+              label="Background"
+              value={backgroundMode}
+              options={[
+                { value: 'auto', label: 'Detect automatically' },
+                { value: 'remove', label: 'Remove edge colour' },
+                { value: 'keep', label: 'Keep everything' },
+              ]}
+              onChange={setBackgroundMode}
             />
           </PanelSection>
 
-          <PanelSection title="Where they go">
+          <PanelSection title="Save to the library">
             <SelectField
               label="Collection"
               value={destination}
@@ -730,12 +950,12 @@ function SheetImport(): JSX.Element {
               onChange={setDestination}
             />
             {destination === NEW_COLLECTION && (
-              <Field label="Name it">
+              <Field label="Collection name">
                 <input
                   type="text"
                   value={newCollection}
                   maxLength={40}
-                  placeholder="Autumn"
+                  placeholder="Autumn Market"
                   onChange={(event) => setNewCollection(event.target.value)}
                 />
               </Field>
@@ -747,23 +967,32 @@ function SheetImport(): JSX.Element {
                 onChange={(event) => setBaseName(event.target.value)}
               />
             </Field>
-            <p className="muted small">
-              Numbered as you go — “{baseName.trim() || 'Icon'} 1”, “{baseName.trim() || 'Icon'} 2”
-              — and renameable afterwards in the Shapes tab.
-            </p>
-
-            <button
-              type="button"
-              className="primary"
-              onClick={() => void runImport()}
-              disabled={included.length === 0 || importing !== null}
-            >
-              {importing
-                ? `Tracing ${importing.done} of ${importing.total}…`
-                : `Add ${included.length} icon${included.length === 1 ? '' : 's'}` +
-                  (targetCollection ? ` to “${targetCollection}”` : '')}
-            </button>
-            {status && <p className="muted small">{status}</p>}
+            <div className="button-row" aria-live="polite">
+              <button
+                type="button"
+                className="primary"
+                disabled={!included.length || importing !== null}
+                onClick={runImport}
+              >
+                {importing
+                  ? `Creating ${importing.done} of ${importing.total}…`
+                  : `Add ${included.length} icon${included.length === 1 ? '' : 's'}`}
+              </button>
+              {importing && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    importWorker.current?.terminate();
+                    importWorker.current = null;
+                    setImporting(null);
+                    setStatus('Import cancelled. Nothing was added.');
+                  }}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+            {status && <p className="success small">{status}</p>}
           </PanelSection>
         </>
       )}

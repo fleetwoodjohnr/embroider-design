@@ -3,6 +3,11 @@ import { applyToPoints } from '../geometry/transform.js';
 import { thread, threadLuminance, threadToHex, type ThreadColor } from '../pattern/thread.js';
 import type { RgbaImage } from '../autodigitize/image-data.js';
 import { autoDigitizeImage, mergeSimilarColors } from '../autodigitize/pipeline.js';
+import {
+  resolveTraceProfile,
+  type ImageBackgroundMode,
+  type ImageTraceProfile,
+} from '../autodigitize/profiles.js';
 import { createCustomShapeId } from './custom-shape.js';
 import { authoringBoxTransform, pathDataFromRings } from './path-data.js';
 import { AUTHORING_BOX, type LibraryPart, type LibraryShape } from './types.js';
@@ -26,6 +31,8 @@ import { AUTHORING_BOX, type LibraryPart, type LibraryShape } from './types.js';
 
 export interface ShapeFromImageOptions {
   name: string;
+  /** The user-facing quality trade-off. Stitch-ready is the default. */
+  profile?: ImageTraceProfile;
   /** Threads the icon reduces to. Each one is a stop at the machine. */
   colors?: number;
   /** Morphological cleanup radius; higher loses detail and gains smooth edges. */
@@ -40,10 +47,8 @@ export interface ShapeFromImageOptions {
    * way a hand-drawn icon's keyline does. On by default.
    */
   keylineLast?: boolean;
+  backgroundMode?: ImageBackgroundMode;
 }
-
-const DEFAULT_COLORS = 5;
-const DEFAULT_SMOOTHING = 1;
 
 /**
  * The smallest feature worth keeping, in authoring units.
@@ -100,14 +105,20 @@ export function libraryShapeFromImage(
   image: RgbaImage,
   options: ShapeFromImageOptions,
 ): LibraryShape | null {
+  const profile = resolveTraceProfile(options.profile ?? 'stitch-ready', 'library-icon');
   let traced = autoDigitizeImage(image, {
     targetWidth: AUTHORING_BOX,
-    colors: options.colors ?? DEFAULT_COLORS,
-    removeBackground: true,
-    morphology: options.smoothing ?? DEFAULT_SMOOTHING,
-    minRegionAreaMm2: (MIN_FEATURE_UNITS / 10) ** 2,
+    colors: options.colors ?? profile.colors,
+    backgroundMode: options.backgroundMode ?? 'auto',
+    trimBackground: true,
+    morphology: options.smoothing ?? profile.morphology,
+    maxDimension: profile.maxDimension,
+    minDimension: profile.minDimension,
+    contourSmoothing: profile.contourSmoothing,
+    simplifyPixelRatio: profile.simplifyPixelRatio,
+    minRegionAreaMm2: ((options.profile ? profile.minFeatureUnits : MIN_FEATURE_UNITS) / 10) ** 2,
   });
-  if (options.mergeSimilar ?? true) traced = mergeSimilarColors(traced);
+  if (options.mergeSimilar ?? profile.mergeSimilar) traced = mergeSimilarColors(traced);
   if (traced.colors.length === 0) return null;
 
   const colours = traced.colors.map((entry) => ({

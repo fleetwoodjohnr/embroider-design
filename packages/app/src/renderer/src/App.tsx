@@ -30,6 +30,8 @@ import { PackageImportPanel } from './panels/PackageImportPanel.js';
 import { HoopPanel } from './panels/HoopPanel.js';
 import { ExportPanel } from './panels/ExportPanel.js';
 import { UpdateBanner, updateStatusLabel, useUpdateState } from './components/UpdateBanner.js';
+import { BrandMark, UiIcon, type UiIconName } from './components/UiIcon.js';
+import { useUiStore } from './state/ui-store.js';
 
 /**
  * The application shell.
@@ -40,15 +42,15 @@ import { UpdateBanner, updateStatusLabel, useUpdateState } from './components/Up
  * palettes: on a laptop screen the canvas is the scarce resource.
  */
 
-const TOOLS: { id: ToolId; label: string; title: string; key: string }[] = [
-  { id: 'select', label: '↖', title: 'Select and move (V)', key: 'v' },
-  { id: 'rectangle', label: '▭', title: 'Rectangle (R)', key: 'r' },
-  { id: 'ellipse', label: '◯', title: 'Ellipse (E)', key: 'e' },
-  { id: 'polygon', label: '⬡', title: 'Polygon (P)', key: 'p' },
-  { id: 'star', label: '★', title: 'Star (S)', key: 's' },
-  { id: 'line', label: '╱', title: 'Line (L)', key: 'l' },
-  { id: 'freehand', label: '✎', title: 'Freehand (F)', key: 'f' },
-  { id: 'text', label: 'T', title: 'Text (T)', key: 't' },
+const TOOLS: { id: ToolId; icon: UiIconName; title: string; key: string }[] = [
+  { id: 'select', icon: 'select', title: 'Select and move (V)', key: 'v' },
+  { id: 'rectangle', icon: 'rectangle', title: 'Rectangle (R)', key: 'r' },
+  { id: 'ellipse', icon: 'ellipse', title: 'Ellipse (E)', key: 'e' },
+  { id: 'polygon', icon: 'polygon', title: 'Polygon (P)', key: 'p' },
+  { id: 'star', icon: 'star', title: 'Star (S)', key: 's' },
+  { id: 'line', icon: 'line', title: 'Line (L)', key: 'l' },
+  { id: 'freehand', icon: 'draw', title: 'Freehand (F)', key: 'f' },
+  { id: 'text', icon: 'text', title: 'Text (T)', key: 't' },
 ];
 
 /** What Shape ▸ Hollow uses, matching the Combine panel's opening value. */
@@ -63,16 +65,24 @@ const NUDGE_KEYS: Record<string, { x: number; y: number } | undefined> = {
 };
 
 type PanelTab = 'layers' | 'properties' | 'shapes' | 'image' | 'package' | 'hoop' | 'export';
+type WorkspaceTask = 'add' | 'edit' | 'preview' | 'export';
 
-const TABS: { id: PanelTab; label: string }[] = [
-  { id: 'layers', label: 'Layers' },
-  { id: 'properties', label: 'Settings' },
-  { id: 'shapes', label: 'Shapes' },
-  { id: 'image', label: 'Image' },
-  { id: 'package', label: 'Install' },
-  { id: 'hoop', label: 'Hoop' },
-  { id: 'export', label: 'Export' },
+const TASKS: { id: WorkspaceTask; label: string; icon: UiIconName }[] = [
+  { id: 'add', label: 'Add', icon: 'add' },
+  { id: 'edit', label: 'Edit', icon: 'edit' },
+  { id: 'preview', label: 'Preview', icon: 'preview' },
+  { id: 'export', label: 'Export', icon: 'export' },
 ];
+
+const PANEL_LABELS: Record<PanelTab, string> = {
+  layers: 'Layers',
+  properties: 'Stitch settings',
+  shapes: 'Shapes & icons',
+  image: 'Import artwork',
+  package: 'Install a collection',
+  hoop: 'Hoop & fabric',
+  export: 'Export your design',
+};
 
 export function App(): JSX.Element {
   const store = useDocumentStore;
@@ -82,6 +92,10 @@ export function App(): JSX.Element {
   const tool = useDocumentStore((state) => state.tool);
   const setTool = useDocumentStore((state) => state.setTool);
   const view = useDocumentStore((state) => state.view);
+  const canUndo = useDocumentStore((state) => state.canUndo);
+  const canRedo = useDocumentStore((state) => state.canRedo);
+  const theme = useUiStore((state) => state.theme);
+  const toggleTheme = useUiStore((state) => state.toggleTheme);
 
   const scanFonts = useFontStore((state) => state.scan);
   const addFontFile = useFontStore((state) => state.addFontFile);
@@ -89,7 +103,8 @@ export function App(): JSX.Element {
 
   const compile = useCompiledPattern();
   const update = useUpdateState();
-  const [tab, setTab] = useState<PanelTab>('layers');
+  const [task, setTask] = useState<WorkspaceTask>('add');
+  const [tab, setTab] = useState<PanelTab>('shapes');
   const [status, setStatus] = useState<string | null>(null);
   // Owned here rather than inside the panel, so the two menu items can each
   // open the Image tab in the mode they name.
@@ -99,6 +114,32 @@ export function App(): JSX.Element {
   // the IPC subscription is made once. Re-subscribing on every render would
   // drop commands that land between the unsubscribe and the resubscribe.
   const commandRef = useRef<(command: MenuCommand) => void>(() => undefined);
+
+  useEffect(() => {
+    window.document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  const chooseTask = (next: WorkspaceTask): void => {
+    const state = store.getState();
+    setTask(next);
+    if (next === 'preview') {
+      if (!state.showPreview) state.togglePreview();
+      return;
+    }
+    if (state.showPreview) state.togglePreview();
+    if (next === 'add' && !['shapes', 'image', 'package'].includes(tab)) setTab('shapes');
+    if (next === 'edit' && !['layers', 'properties', 'hoop'].includes(tab)) setTab('layers');
+    if (next === 'export') setTab('export');
+  };
+
+  const openPanel = (next: PanelTab): void => {
+    setTab(next);
+    if (['shapes', 'image', 'package'].includes(next)) setTask('add');
+    else if (['layers', 'properties', 'hoop'].includes(next)) setTask('edit');
+    else setTask('export');
+    const state = store.getState();
+    if (state.showPreview) state.togglePreview();
+  };
 
   useEffect(() => {
     void scanFonts();
@@ -207,13 +248,19 @@ export function App(): JSX.Element {
       case 'save-as':
         void saveProject(true);
         return;
+      case 'undo':
+        state.undo();
+        return;
+      case 'redo':
+        state.redo();
+        return;
       case 'import-image':
         setImageMode('design');
-        setTab('image');
+        openPanel('image');
         return;
       case 'import-icon-sheet':
         setImageMode('sheet');
-        setTab('image');
+        openPanel('image');
         return;
       case 'import-embroidery':
         void openEmbroideryFile();
@@ -222,10 +269,10 @@ export function App(): JSX.Element {
         void addFontFile();
         return;
       case 'install-package':
-        setTab('package');
+        openPanel('package');
         return;
       case 'export':
-        setTab('export');
+        chooseTask('export');
         return;
       case 'zoom-in':
         state.zoomBy(1.25);
@@ -240,6 +287,8 @@ export function App(): JSX.Element {
       }
       case 'toggle-preview':
         state.togglePreview();
+        setTask(state.showPreview ? 'edit' : 'preview');
+        if (state.showPreview) setTab('layers');
         return;
       case 'delete-layer':
         state.removeSelection();
@@ -260,7 +309,7 @@ export function App(): JSX.Element {
         state.ungroupSelection();
         return;
       case 'shapes':
-        setTab('shapes');
+        openPanel('shapes');
         return;
       case 'combine-union':
         setStatus(applyCombine('union'));
@@ -334,6 +383,15 @@ export function App(): JSX.Element {
       // somewhere the menu does not reach, and both paths call the same action.
       if (control) {
         switch (event.key.toLowerCase()) {
+          case 'z':
+            if (event.shiftKey) state.redo();
+            else state.undo();
+            event.preventDefault();
+            return;
+          case 'y':
+            state.redo();
+            event.preventDefault();
+            return;
           case 'a':
             if (event.shiftKey) state.clearSelection();
             else state.selectAll();
@@ -383,54 +441,61 @@ export function App(): JSX.Element {
   }, [store]);
 
   const result = compile.result;
+  const contextualTabs: { id: PanelTab; label: string; icon: UiIconName }[] =
+    task === 'add'
+      ? [
+          { id: 'shapes', label: 'Shapes', icon: 'shapes' },
+          { id: 'image', label: 'Artwork', icon: 'image' },
+          { id: 'package', label: 'Install', icon: 'package' },
+        ]
+      : task === 'edit'
+        ? [
+            { id: 'layers', label: 'Layers', icon: 'layers' },
+            { id: 'properties', label: 'Settings', icon: 'settings' },
+            { id: 'hoop', label: 'Hoop', icon: 'hoop' },
+          ]
+        : [];
 
   return (
     <div className="app">
       <header className="toolbar">
-        <div className="tool-group">
+        <div className="brand" title="Embroider Design">
+          <BrandMark />
+          <span>Embroider <strong>Design</strong></span>
+        </div>
+
+        <div className="tool-divider" />
+        <div className="tool-group" aria-label="Drawing tools">
           {TOOLS.map((entry) => (
             <button
               key={entry.id}
               type="button"
               className={tool === entry.id ? 'tool-button tool-active' : 'tool-button'}
               title={entry.title}
-              onClick={() => setTool(entry.id)}
+              onClick={() => {
+                setTool(entry.id);
+                if (showPreview) store.getState().togglePreview();
+                setTask(entry.id === 'select' ? 'edit' : 'add');
+                if (entry.id === 'select') setTab('layers');
+              }}
               disabled={showPreview}
             >
-              {entry.label}
+              <UiIcon name={entry.icon} />
             </button>
           ))}
         </div>
 
-        <div className="tool-group">
-          <button
-            type="button"
-            className={showPreview ? 'toggle-button tool-active' : 'toggle-button'}
-            onClick={() => store.getState().togglePreview()}
-            title="Stitch preview (Ctrl+P)"
-          >
-            {showPreview ? 'Editing off' : 'Stitch preview'}
+        <div className="tool-divider" />
+        <div className="tool-group" aria-label="History">
+          <button type="button" className="tool-button" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => store.getState().undo()}>
+            <UiIcon name="undo" />
           </button>
-          <button type="button" onClick={() => store.getState().zoomBy(1 / 1.25)} title="Zoom out">
-            −
-          </button>
-          {/* 100% is life size on a 96 dpi screen: 1 unit = 0.1 mm = 0.378 px. */}
-          <span className="zoom-readout">{Math.round((view.zoom / 0.37795) * 100)}%</span>
-          <button type="button" onClick={() => store.getState().zoomBy(1.25)} title="Zoom in">
-            +
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const host = window.document.querySelector('.canvas-host');
-              if (host) store.getState().fitToHoop(host.clientWidth, host.clientHeight);
-            }}
-          >
-            Fit
+          <button type="button" className="tool-button" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={() => store.getState().redo()}>
+            <UiIcon name="redo" />
           </button>
         </div>
 
-        <div className="tool-group grow">
+        <div className="document-title grow">
           <input
             className="document-name"
             value={documentName}
@@ -441,10 +506,13 @@ export function App(): JSX.Element {
         </div>
 
         <div className="tool-group">
-          <button type="button" onClick={() => void saveProject()}>
-            Save
+          <button type="button" className="tool-button" title={`Use ${theme === 'light' ? 'dark' : 'light'} theme`} onClick={toggleTheme}>
+            <UiIcon name={theme === 'light' ? 'moon' : 'sun'} />
           </button>
-          <button type="button" className="primary" onClick={() => setTab('export')}>
+          <button type="button" className="save-button" onClick={() => void saveProject()}>
+            <UiIcon name="save" /> Save
+          </button>
+          <button type="button" className="primary" onClick={() => chooseTask('export')}>
             Export
           </button>
         </div>
@@ -453,33 +521,78 @@ export function App(): JSX.Element {
       <UpdateBanner state={update} />
 
       <main className="workspace">
+        <nav className="task-rail" aria-label="Design workflow">
+          {TASKS.map((entry, index) => (
+            <button
+              key={entry.id}
+              type="button"
+              className={task === entry.id ? 'task-button task-active' : 'task-button'}
+              onClick={() => chooseTask(entry.id)}
+            >
+              <span className="task-step">{index + 1}</span>
+              <UiIcon name={entry.icon} />
+              <span>{entry.label}</span>
+            </button>
+          ))}
+          <div className="task-zoom">
+            <button type="button" onClick={() => store.getState().zoomBy(1.25)} title="Zoom in">+</button>
+            <span>{Math.round((view.zoom / 0.37795) * 100)}%</span>
+            <button type="button" onClick={() => store.getState().zoomBy(1 / 1.25)} title="Zoom out">−</button>
+            <button
+              type="button"
+              onClick={() => {
+                const host = window.document.querySelector('.canvas-host');
+                if (host) store.getState().fitToHoop(host.clientWidth, host.clientHeight);
+              }}
+            >
+              Fit
+            </button>
+          </div>
+        </nav>
         <div className="stage">
           {showPreview ? <StitchPreview compiled={result} /> : <DesignCanvas />}
         </div>
 
         <aside className="side-panel">
-          <nav className="tab-bar">
-            {TABS.map((entry) => (
+          <div className="panel-heading">
+            <span className="eyebrow">{task === 'preview' ? 'Step 3 of 4' : task === 'export' ? 'Step 4 of 4' : task === 'edit' ? 'Step 2 of 4' : 'Step 1 of 4'}</span>
+            <h2>{task === 'preview' ? 'Preview your stitches' : PANEL_LABELS[tab]}</h2>
+          </div>
+          {contextualTabs.length > 0 && <nav className="tab-bar">
+            {contextualTabs.map((entry) => (
               <button
                 key={entry.id}
                 type="button"
                 className={tab === entry.id ? 'tab tab-active' : 'tab'}
                 onClick={() => setTab(entry.id)}
               >
-                {entry.label}
+                <UiIcon name={entry.icon} />
+                <span>{entry.label}</span>
               </button>
             ))}
-          </nav>
+          </nav>}
           <div className="panel-scroll">
-            {tab === 'layers' && <LayerPanel compiled={result} />}
-            {tab === 'properties' && <PropertiesPanel compiled={result} />}
-            {tab === 'shapes' && <ShapesPanel />}
-            {tab === 'image' && (
+            {task === 'preview' && (
+              <div className="preview-guide">
+                <div className="preview-score">
+                  <UiIcon name="preview" />
+                  <strong>{result ? `${result.totalStitches.toLocaleString()} stitches` : 'Add artwork to begin'}</strong>
+                  <span>{result ? `${result.colorBlocks} thread colours · about ${Math.round(result.estimatedMinutes)} minutes` : 'Your stitch simulation will appear here.'}</span>
+                </div>
+                <p className="muted small">Use the playback controls below the hoop to inspect sewing order, jumps, and each colour block before exporting.</p>
+                {result && !result.hoopFit.fits && <p className="warn small">{result.hoopFit.message}</p>}
+                <button type="button" className="primary" disabled={!result} onClick={() => chooseTask('export')}>Looks good — export</button>
+              </div>
+            )}
+            {task === 'edit' && tab === 'layers' && <LayerPanel compiled={result} />}
+            {task === 'edit' && tab === 'properties' && <PropertiesPanel compiled={result} />}
+            {task === 'add' && tab === 'shapes' && <ShapesPanel />}
+            {task === 'add' && tab === 'image' && (
               <ImageImportPanel mode={imageMode} onModeChange={setImageMode} />
             )}
-            {tab === 'package' && <PackageImportPanel />}
-            {tab === 'hoop' && <HoopPanel compiled={result} />}
-            {tab === 'export' && <ExportPanel compiled={result} />}
+            {task === 'add' && tab === 'package' && <PackageImportPanel />}
+            {task === 'edit' && tab === 'hoop' && <HoopPanel compiled={result} />}
+            {task === 'export' && <ExportPanel compiled={result} />}
           </div>
         </aside>
       </main>

@@ -26,6 +26,7 @@ import {
 import { useDocumentStore, type ToolId } from '../state/document-store.js';
 import { useCustomShapeStore } from '../state/custom-shape-store.js';
 import { useFontStore } from '../state/font-store.js';
+import { useUiStore } from '../state/ui-store.js';
 import {
   cachedLayerOutline,
   frameForLayers,
@@ -35,6 +36,7 @@ import {
 } from './geometry.js';
 import {
   DARK_THEME,
+  LIGHT_THEME,
   drawBaselineGuide,
   drawGhost,
   drawHoop,
@@ -104,6 +106,8 @@ export function DesignCanvas(): JSX.Element {
   const showGrid = useDocumentStore((state) => state.showGrid);
   const selectedLayerIds = useDocumentStore((state) => state.selectedLayerIds);
   const pendingShapeId = useDocumentStore((state) => state.pendingShapeId);
+  const themeName = useUiStore((state) => state.theme);
+  const theme = themeName === 'dark' ? DARK_THEME : LIGHT_THEME;
   const store = useDocumentStore;
 
   const loadedFonts = useFontStore((state) => state.loaded);
@@ -185,34 +189,34 @@ export function DesignCanvas(): JSX.Element {
     const context = canvas.getContext('2d');
     if (!context) return;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.fillStyle = DARK_THEME.background;
+    context.fillStyle = theme.background;
     context.fillRect(0, 0, width, height);
 
-    drawHoop(context, view, document, DARK_THEME, showGrid);
+    drawHoop(context, view, document, theme, showGrid);
 
     const selected = new Set(selectedLayerIds);
     for (const layer of document.layers) {
       if (!layer.visible) continue;
       drawLayer(context, view, layer, selected.has(layer.id), fontForLayer(layer));
       if (selected.has(layer.id)) {
-        drawBaselineGuide(context, view, layer, fontForLayer(layer), DARK_THEME);
+        drawBaselineGuide(context, view, layer, fontForLayer(layer), theme);
       }
     }
 
     if (currentFrame) {
-      drawSelectionMembers(context, view, selectionBoxes(), DARK_THEME);
-      drawSelection(context, view, currentFrame, DARK_THEME);
+      drawSelectionMembers(context, view, selectionBoxes(), theme);
+      drawSelection(context, view, currentFrame, theme);
     }
 
     const drag = dragRef.current;
     if (drag.kind === 'draw') {
-      drawGhost(context, view, ghostPoints(tool, drag.start, drag.current), true, DARK_THEME);
+      drawGhost(context, view, ghostPoints(tool, drag.start, drag.current), true, theme);
     } else if (drag.kind === 'freehand') {
-      drawGhost(context, view, drag.points, false, DARK_THEME);
+      drawGhost(context, view, drag.points, false, theme);
     } else if (drag.kind === 'marquee') {
-      drawMarquee(context, view, drag.start, drag.current, DARK_THEME);
+      drawMarquee(context, view, drag.start, drag.current, theme);
     }
-  }, [document, view, showGrid, selectedLayerIds, tool, fontForLayer, selectionBoxes, currentFrame]);
+  }, [document, view, showGrid, selectedLayerIds, tool, fontForLayer, selectionBoxes, currentFrame, theme]);
 
   useEffect(() => {
     draw();
@@ -371,6 +375,7 @@ export function DesignCanvas(): JSX.Element {
           // Snapshot once. Everything from here re-derives the whole gesture
           // from these transforms rather than stacking deltas onto them.
           const origins = store.getState().captureSelectionTransforms();
+          store.getState().beginHistoryGroup();
           if (handle === 'rotate') {
             // `cursorFor` gives the rotate handle 'grab' on hover; the closed
             // hand for the duration of the drag is what makes it feel grabbed.
@@ -400,6 +405,7 @@ export function DesignCanvas(): JSX.Element {
           store.getState().selectLayer(layer.id, { additive, range: event.shiftKey });
         }
         dragRef.current = { kind: 'move', last: point };
+        store.getState().beginHistoryGroup();
         return;
       }
 
@@ -513,6 +519,9 @@ export function DesignCanvas(): JSX.Element {
     }
     // Drop the grabbing hand; the next move re-derives the hover cursor.
     if (drag.kind === 'rotate') event.currentTarget.style.cursor = '';
+    if (drag.kind === 'move' || drag.kind === 'scale' || drag.kind === 'rotate') {
+      store.getState().endHistoryGroup();
+    }
 
     if (drag.kind === 'draw') {
       if (tool === 'library') {

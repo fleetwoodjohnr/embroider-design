@@ -23,7 +23,7 @@ import { checkForUpdates, currentUpdateState, installUpdate } from './updater.js
 const PROJECT_FILTER = { name: 'Embroider Design project', extensions: ['embd'] };
 const IMAGE_FILTER = {
   name: 'Images',
-  extensions: ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'],
+  extensions: ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg'],
 };
 const EMBROIDERY_FILTER = {
   name: 'Embroidery files',

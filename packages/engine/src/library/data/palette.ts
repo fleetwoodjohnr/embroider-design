@@ -29,95 +29,97 @@
  * `INK` stays exactly what it was. It is true near-black, which is right for a
  * pupil or a cast-iron pot and wrong for a line drawn around a pumpkin.
  */
-export const OUTLINE = '#3c2a20';
-export const OUTLINE_COOL = '#243447';
-export const OUTLINE_RED = '#7a1f1c';
+export const OUTLINE = '#3f302a';
+export const OUTLINE_COOL = '#293b43';
+export const OUTLINE_RED = '#743735';
 
 /* Metals. */
-export const GOLD = '#d4a13c';
-export const GOLD_DARK = '#a97b22';
-export const GOLD_LIGHT = '#f0cd7c';
-export const SILVER = '#b9c0c9';
-export const SILVER_DARK = '#8b939e';
-export const SILVER_LIGHT = '#e4e9ee';
-export const BRONZE = '#a9702f';
-export const COPPER = '#c4703a';
+export const GOLD = '#d2a447';
+export const GOLD_DARK = '#9f752b';
+export const GOLD_LIGHT = '#efd083';
+export const SILVER = '#b7c0c0';
+export const SILVER_DARK = '#858f91';
+export const SILVER_LIGHT = '#e2e8e5';
+export const BRONZE = '#aa7440';
+export const COPPER = '#bd7048';
 
 /* Neutrals and line work. */
-export const INK = '#22252b';
-export const INK_SOFT = '#3b4048';
-export const WHITE = '#f7f4ee';
-export const CREAM = '#efe6d2';
-export const CREAM_DARK = '#d8c9ab';
-export const SHADOW = '#5a5f68';
+export const INK = '#262b2a';
+export const INK_SOFT = '#414846';
+/** Soft facial/interior detail, distinct from both filled charcoal and cast shadow. */
+export const DETAIL_SOFT = '#515a57';
+export const WHITE = '#faf6ef';
+export const CREAM = '#f1e5cf';
+export const CREAM_DARK = '#d7c5a9';
+export const SHADOW = '#626766';
 /** A dark grey that is still a *fill*: penguins, tyres, wrought iron. `INK` fills flat. */
-export const CHARCOAL = '#4a4f57';
+export const CHARCOAL = '#454c4a';
 
 /* Reds and pinks. */
-export const RED = '#c8352f';
-export const RED_DARK = '#98211f';
-export const RED_LIGHT = '#e4655c';
-export const CRIMSON = '#b1224a';
-export const PINK = '#e58aa4';
-export const PINK_DARK = '#c9647f';
-export const PINK_LIGHT = '#f3bccb';
-export const BLUSH = '#e8a0b4';
+export const RED = '#c95149';
+export const RED_DARK = '#963a37';
+export const RED_LIGHT = '#e78072';
+export const CRIMSON = '#a93d5b';
+export const PINK = '#df91a4';
+export const PINK_DARK = '#bc687f';
+export const PINK_LIGHT = '#f1bdc8';
+export const BLUSH = '#e4a3b1';
 /** Cheeks at an inch. `BLUSH` is meant for a larger area and reads as a bruise small. */
 export const BLUSH_LIGHT = '#f6c9d2';
 
 /* Oranges and yellows. */
-export const ORANGE = '#e0812c';
-export const ORANGE_DARK = '#b45f18';
-export const ORANGE_LIGHT = '#f2a85a';
-export const YELLOW = '#efc03f';
-export const YELLOW_DARK = '#c99820';
-export const YELLOW_LIGHT = '#f8dc86';
-export const PUMPKIN = '#e2761f';
+export const ORANGE = '#d98643';
+export const ORANGE_DARK = '#a95f2d';
+export const ORANGE_LIGHT = '#efad70';
+export const YELLOW = '#e6b94e';
+export const YELLOW_DARK = '#b58d32';
+export const YELLOW_LIGHT = '#f3d889';
+export const PUMPKIN = '#d87936';
 /** Fox, terracotta, autumn leaves — the gap between `COPPER` and `RED`. */
-export const RUST = '#b1552b';
+export const RUST = '#ad5b3e';
 
 /* Greens. */
-export const GREEN = '#4f8a4a';
-export const GREEN_DARK = '#356133';
-export const GREEN_LIGHT = '#7cae66';
-export const PINE = '#2f6b41';
-export const PINE_DARK = '#1f4a2d';
-export const PINE_LIGHT = '#4a8a58';
-export const OLIVE = '#7d8b45';
-export const MINT = '#a8cfa4';
+export const GREEN = '#668e63';
+export const GREEN_DARK = '#466747';
+export const GREEN_LIGHT = '#91b17d';
+export const PINE = '#3f7357';
+export const PINE_DARK = '#2b513e';
+export const PINE_LIGHT = '#6a9671';
+export const OLIVE = '#858b55';
+export const MINT = '#acd0b1';
 /** Leaf undersides and shadow greens, darker than `GREEN_DARK` will go. */
-export const GREEN_DEEP = '#2c5a34';
+export const GREEN_DEEP = '#365c43';
 
 /* Blues and purples. */
-export const BLUE = '#3d6ea8';
-export const BLUE_DARK = '#28497a';
-export const BLUE_LIGHT = '#6e9bd0';
-export const SKY = '#8cc4e0';
-export const SKY_LIGHT = '#bfe0f0';
-export const NAVY = '#223a5c';
-export const TEAL = '#2f8a8a';
-export const PURPLE = '#7a5a9e';
-export const PURPLE_DARK = '#57407a';
-export const LAVENDER = '#b8a6d6';
+export const BLUE = '#527da1';
+export const BLUE_DARK = '#395872';
+export const BLUE_LIGHT = '#83a7c3';
+export const SKY = '#91c2d5';
+export const SKY_LIGHT = '#c7e0e9';
+export const NAVY = '#304a60';
+export const TEAL = '#428c83';
+export const PURPLE = '#806b96';
+export const PURPLE_DARK = '#5c4b70';
+export const LAVENDER = '#b9acd0';
 
 /* Woods, earth and skin. */
-export const WOOD = '#a9793f';
-export const WOOD_DARK = '#7c5527';
-export const WOOD_LIGHT = '#c79a62';
-export const BROWN = '#7d5434';
-export const BROWN_DARK = '#553722';
-export const BROWN_LIGHT = '#a2795a';
-export const EARTH = '#8b6b4a';
-export const FUR = '#b07b45';
-export const FUR_DARK = '#7a5128';
-export const FUR_LIGHT = '#d4a878';
-export const SAND = '#e0cb9a';
-export const SKIN = '#e8bd94';
-export const SKIN_DARK = '#c8926a';
+export const WOOD = '#aa7d4e';
+export const WOOD_DARK = '#785438';
+export const WOOD_LIGHT = '#c8a071';
+export const BROWN = '#806049';
+export const BROWN_DARK = '#554036';
+export const BROWN_LIGHT = '#a68470';
+export const EARTH = '#8c7057';
+export const FUR = '#ad8057';
+export const FUR_DARK = '#76553b';
+export const FUR_LIGHT = '#d0aa83';
+export const SAND = '#dfc99e';
+export const SKIN = '#e5bc99';
+export const SKIN_DARK = '#c58f6e';
 
 /* Glass, water and ice. */
-export const GLASS = '#cfe3ef';
-export const WATER = '#4a8fbf';
-export const WATER_DARK = '#2f6a94';
-export const ICE = '#a8dcee';
-export const ICE_LIGHT = '#dff2fa';
+export const GLASS = '#d0e2e7';
+export const WATER = '#5794b3';
+export const WATER_DARK = '#3e6c87';
+export const ICE = '#add9e4';
+export const ICE_LIGHT = '#e0f0f2';

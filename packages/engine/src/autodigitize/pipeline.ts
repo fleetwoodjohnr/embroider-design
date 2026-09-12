@@ -21,6 +21,11 @@ import {
 } from './partition.js';
 import { nearestPaletteIndex, quantizeImage, type QuantizeOptions } from './quantize.js';
 import { traceMaskRings } from './trace.js';
+import {
+  imageBackgroundConfidence,
+  trimImageBackground,
+  type ImageBackgroundMode,
+} from './profiles.js';
 
 /**
  * The whole image-to-stitches path, end to end.
@@ -56,6 +61,13 @@ export interface AutoDigitizeOptions extends QuantizeOptions {
    */
   removeBackground?: boolean;
   /**
+   * User-facing background policy. When set, this takes precedence over the
+   * legacy `removeBackground` boolean; `auto` only removes a confident ground.
+   */
+  backgroundMode?: ImageBackgroundMode;
+  /** Trim confident page margin before applying `targetWidth`. Off for compatibility. */
+  trimBackground?: boolean;
+  /**
    * Majority-vote smoothing radius on the colour map, in source-image pixels
    * as they arrived — the radius is scaled along with any upscale, so the
    * physical neighbourhood a pixel votes over stays the same. 0 disables.
@@ -65,6 +77,8 @@ export interface AutoDigitizeOptions extends QuantizeOptions {
   minRegionAreaMm2?: number;
   /** Contour simplification, in design units. Defaults to one working pixel. */
   simplifyTolerance?: number;
+  /** Simplification expressed as a share of one working pixel. */
+  simplifyPixelRatio?: number;
   /** Chaikin corner-cutting passes on every traced contour. Default 2; 0 keeps raw pixel steps. */
   contourSmoothing?: number;
 }
@@ -94,6 +108,11 @@ export interface AutoDigitizeResult {
   /** Working raster size, for reporting what the trace actually saw. */
   rasterWidth: number;
   rasterHeight: number;
+  /** Region of the original source that was actually traced. */
+  trimmedSourceBox: { minX: number; minY: number; maxX: number; maxY: number };
+  /** 0-1 confidence that the border represents removable page background. */
+  backgroundConfidence: number;
+  warnings: string[];
 }
 
 const DEFAULT_MAX_DIMENSION = 512;
@@ -158,8 +177,25 @@ export function autoDigitizeImage(
   image: RgbaImage,
   options: AutoDigitizeOptions,
 ): AutoDigitizeResult {
+  const backgroundConfidence = imageBackgroundConfidence(image);
+  const backgroundMode = options.backgroundMode;
+  const removeBackground =
+    backgroundMode === 'remove'
+      ? true
+      : backgroundMode === 'keep'
+        ? false
+        : backgroundMode === 'auto'
+          ? backgroundConfidence >= 0.75
+          : (options.removeBackground ?? true);
+  const trimmed =
+    options.trimBackground && removeBackground
+      ? trimImageBackground(image)
+      : {
+          image,
+          sourceBox: { minX: 0, minY: 0, maxX: image.width, maxY: image.height },
+        };
   const maxDimension = options.maxDimension ?? DEFAULT_MAX_DIMENSION;
-  const shrunk = fitWithin(image, maxDimension);
+  const shrunk = fitWithin(trimmed.image, maxDimension);
   const minDimension = options.minDimension ?? DEFAULT_MIN_DIMENSION;
   const longest = Math.max(shrunk.width, shrunk.height);
   const upscale =
@@ -205,7 +241,7 @@ export function autoDigitizeImage(
   let backgroundIndex = -1;
   let groundEntries: Set<number> = new Set<number>();
   let background = createMask(working.width, working.height);
-  if (options.removeBackground ?? true) {
+  if (removeBackground) {
     const alphaGround = transparent ? alphaBackgroundMask(fitted) : null;
     if (alphaGround && maskShare(alphaGround) >= MIN_ALPHA_GROUND_SHARE) {
       // Trust the alpha channel and skip the border-colour heuristic
@@ -282,7 +318,8 @@ export function autoDigitizeImage(
 
     const rings = traceMaskRings(mask, {
       scale: unitsPerPixel,
-      simplifyTolerance: options.simplifyTolerance ?? unitsPerPixel,
+      simplifyTolerance:
+        options.simplifyTolerance ?? unitsPerPixel * (options.simplifyPixelRatio ?? 1),
       minArea: minRegionArea * 0.25,
       smoothIterations: options.contourSmoothing ?? 2,
     });
@@ -316,6 +353,12 @@ export function autoDigitizeImage(
     droppedColors,
     rasterWidth: working.width,
     rasterHeight: working.height,
+    trimmedSourceBox: trimmed.sourceBox,
+    backgroundConfidence,
+    warnings:
+      backgroundMode === 'auto' && !removeBackground
+        ? ['The background was kept because it could not be identified confidently.']
+        : [],
   };
 }
 

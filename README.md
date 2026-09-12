@@ -9,7 +9,7 @@ software or format add-ons.
 ## Install
 
 1. Download **`Embroider-Design-<version>-setup.exe`** from the
-   [latest release](https://github.com/atlas-navigate/embroider-design/releases/latest).
+   [latest release](https://github.com/fleetwoodjohnr/embroider-design/releases/latest).
 2. Run it. Windows will show a blue **"Windows protected your PC"** screen —
    click **More info ▸ Run anyway**. This appears because the installer is not
    code signed, which is a cost rather than a technical obstacle; see
@@ -37,6 +37,10 @@ shortcut is the answer. If you want to launch it from a terminal anyway:
 
 ## Features
 
+- **A guided four-step workspace** — Add, Edit, Preview, Export — with a warm,
+  high-contrast light theme by default, an optional dark theme, a focused
+  inspector, consistent vector controls, and project-wide undo/redo. The tools
+  remain one click away without presenting a wall of seven unrelated panels.
 - **A library of 227 shapes and icons** — the drawing shapes you would expect
   from a presentation tool (basic shapes, block arrows, stars and banners,
   callouts, flowchart, equation) plus seasonal and thematic icons across
@@ -47,7 +51,9 @@ shortcut is the answer. If you want to launch it from a terminal anyway:
   the way an embroiderer works — silhouette, shading, detail — so it reads as
   an object at 40 mm rather than as a flat sticker, and multi-part icons (a
   snowman, a jack-o'-lantern, a diamond ring) arrive as a **group** with their
-  colours already set and ordered so each thread is used once
+  colours already set and ordered so each thread is used once. All 141 themed
+  motifs share a cleaner boutique palette and stitch-ready illustrated keyline,
+  while the 86 drafting shapes retain their precise utility geometry
 - **Curved and shaped text**, the way Canva does it: one Curve slider bends a
   line into an arch, a bottom arc or a full circle, plus a wave. Letters are
   rotated along the baseline rather than distorted, which is what keeps satin
@@ -69,9 +75,14 @@ shortcut is the answer. If you want to launch it from a terminal anyway:
   Serif, Sans, Display or Blackletter. It measures the font's real stroke width
   at the size you chose and tells you plainly whether it will hold as satin —
   and what size would.
-- Image import with automatic digitizing: colour quantization, background
-  removal, despeckling, contour tracing, and per-region fill/satin generation,
-  with a live preview of the trace before you commit it. Traces come out as
+- Image import with automatic digitizing: **Stitch-ready clarity** is the
+  recommended default, while **Maximum detail** keeps finer source features for
+  large artwork. Thread count, background removal and empty-edge trimming are
+  recommended from the image itself; colour quantization, despeckling, contour
+  tracing, and per-region fill/satin generation run away from the UI thread,
+  with an original-versus-trace preview before you commit. PNG, JPEG, WebP,
+  BMP, GIF and SVG are supported, including phone-photo orientation and real
+  alpha transparency. Traces come out as
   **smooth curves, not pixel staircases**: a small image is upscaled before it
   is traced and every contour is corner-smoothed on its way out. The background
   comes off clean too — a transparent PNG's own alpha channel is trusted
@@ -88,8 +99,9 @@ shortcut is the answer. If you want to launch it from a terminal anyway:
   linen, a photographed page lit unevenly, and cream artwork on cream paper all
   work as well as plain white. Each icon is then traced from the original file
   at full resolution, not from the downscaled page. A contact sheet shows every
-  icon it found with a box round it, so you can see it got the right ones and
-  click to leave any out before committing; captions, headings and format rows
+  icon it found with a box round it, so you can see it got the right ones,
+  include or exclude any result, and directly move, resize, add or delete boxes
+  before committing; captions, headings and format rows
   are recognised and start unticked, but never dropped. The joining distance and
   the background tolerance are worked out for you and can be taken over, and
   there is a plain rows-and-columns mode for pages it cannot read on its own.
