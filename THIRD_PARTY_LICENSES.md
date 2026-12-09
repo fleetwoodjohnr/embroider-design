@@ -76,6 +76,14 @@ Adding a family means adding a line to `fetch-fonts.mjs` **and** a row above.
 Do not add one from the `ufl/` directory of google/fonts without reading its
 terms first.
 
+## Icon artwork
+
+The 120 traced icons whose ids start `laine-` (pets, holiday, seasonal and
+occasion minis) are traced from artwork by The Laine Store, contributed to this
+project under its MIT licence. The original PNGs are in `art/laine-store/`,
+which is not packaged into the installers; the shapes generated from them are
+in `packages/engine/src/library/data/laine.generated.ts`.
+
 ## Explicitly excluded / not used
 
 - `potrace` (npm) — GPLv2, not used. Raster tracing is our own marching-squares

@@ -34,7 +34,11 @@ const REDRAWN: readonly CategoryId[] = [
 /** The colours a keyline may be drawn in — see `keyline.ts`. */
 const KEYLINE_COLOURS = new Set([OUTLINE, OUTLINE_COOL, OUTLINE_RED, INK]);
 
-const redrawn: LibraryShape[] = allShapes().filter((shape) => REDRAWN.includes(shape.category));
+// The Laine Store icons are traced from thread-textured artwork, not drawn to
+// these rules: they have shading where these have a keyline.
+const redrawn: LibraryShape[] = allShapes().filter(
+  (shape) => REDRAWN.includes(shape.category) && !shape.id.startsWith('laine-'),
+);
 
 describe('redrawn icons', () => {
   it('covers all 141 themed catalogue motifs', () => {

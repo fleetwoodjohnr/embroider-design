@@ -30,6 +30,8 @@ export type CategoryId =
   | 'nautical'
   | 'nature'
   | 'jewish'
+  /** New Year, Diwali, a new baby, a retirement: occasions with no season. */
+  | 'celebrations'
   /**
    * Shapes the user made and saved. Never present in `CATALOGUE` — the app
    * loads these from disk and merges them in — but it is a real category id
@@ -54,7 +56,7 @@ export const CATEGORIES: readonly ShapeCategory[] = [
   { id: 'flowchart', name: 'Flowchart', group: 'shapes' },
   { id: 'equation', name: 'Equation', group: 'shapes' },
   { id: 'halloween', name: 'Halloween', group: 'icons' },
-  { id: 'christmas', name: 'Christmas', group: 'icons' },
+  { id: 'christmas', name: 'Christmas & winter', group: 'icons' },
   { id: 'valentine', name: "Valentine's", group: 'icons' },
   { id: 'wedding', name: 'Wedding', group: 'icons' },
   { id: 'easter', name: 'Easter & spring', group: 'icons' },
@@ -67,6 +69,7 @@ export const CATEGORIES: readonly ShapeCategory[] = [
   { id: 'nautical', name: 'Nautical', group: 'icons' },
   { id: 'nature', name: 'Nature', group: 'icons' },
   { id: 'jewish', name: 'Jewish holidays', group: 'icons' },
+  { id: 'celebrations', name: 'Celebrations & milestones', group: 'icons' },
   { id: 'custom', name: 'My shapes', group: 'custom' },
 ];
 

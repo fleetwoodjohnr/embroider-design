@@ -11,6 +11,7 @@ import {
   CATEGORIES,
 } from '../../src/library/index.js';
 import { pathFromData } from '../../src/library/path-data.js';
+import { LAINE_SHAPES } from '../../src/library/data/laine.generated.js';
 import { shapeToOpenPaths, shapeToRings } from '../../src/document/shapes.js';
 import { boundingBoxOfMany } from '../../src/geometry/path.js';
 import { mmToUnits } from '../../src/pattern/units.js';
@@ -53,6 +54,14 @@ describe('the shape catalogue', () => {
     for (const shape of shapes) {
       expect(shape.category, `${shape.id} ships as custom`).not.toBe('custom');
     }
+  });
+
+  it('ships all 120 Laine Store icons with the colours they were traced in', () => {
+    // The boutique finish recolours the hand-drawn themes by category. The
+    // traced icons take their threads from the artwork, so it must skip them.
+    const laine = shapes.filter((shape) => shape.id.startsWith('laine-'));
+    expect(laine).toHaveLength(120);
+    expect(laine).toEqual(LAINE_SHAPES);
   });
 
   it('gives every shape at least one part, and every part a name', () => {

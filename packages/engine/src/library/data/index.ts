@@ -20,6 +20,7 @@ import { NAUTICAL_SHAPES } from './nautical.js';
 import { NATURE_SHAPES } from './nature.js';
 import { JEWISH_SHAPES } from './jewish.js';
 import { applyBoutiqueFinish } from './boutique-finish.js';
+import { LAINE_SHAPES } from './laine.generated.js';
 
 /**
  * The catalogue, assembled.
@@ -50,5 +51,12 @@ const RAW_CATALOGUE: readonly LibraryShape[] = [
   ...JEWISH_SHAPES,
 ];
 
-/** The stable catalogue IDs and geometry, with the shared boutique finish applied. */
-export const CATALOGUE: readonly LibraryShape[] = RAW_CATALOGUE.map(applyBoutiqueFinish);
+/**
+ * The stable catalogue IDs and geometry, with the shared boutique finish
+ * applied. The Laine Store icons are traced from thread-textured artwork and
+ * keep their traced colours, so they join after the finish.
+ */
+export const CATALOGUE: readonly LibraryShape[] = [
+  ...RAW_CATALOGUE.map(applyBoutiqueFinish),
+  ...LAINE_SHAPES,
+];
