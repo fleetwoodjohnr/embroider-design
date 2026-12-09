@@ -1,6 +1,7 @@
 name: Release
 
-# Pushing a v* tag builds and publishes the installer. This exists because the
+# Pushing a v* tag builds and publishes the Windows installer and the Linux
+# packages. This exists because the
 # release had been a manual step that a version bump did not enforce: 0.3.0 and
 # 0.4.0 were both committed, built locally and never uploaded, so the download
 # on the releases page stayed at 0.2.0 while the source moved two versions on.
@@ -8,8 +9,8 @@ on:
   push:
     tags:
       - 'v*'
-  # Builds without publishing, and attaches the installer to the run. For
-  # proving the workflow still works without cutting a release.
+  # Builds without publishing, and attaches every package to the run. For
+  # proving the workflow still works before a tag is pushed.
   workflow_dispatch:
 
 # electron-builder creates the release and uploads to it with GITHUB_TOKEN.
@@ -98,4 +99,53 @@ jobs:
             packages/app/release/*-setup.exe
             packages/app/release/*-setup.exe.blockmap
             packages/app/release/latest.yml
+          retention-days: 7
+
+  linux:
+    # AppImage, .deb and .rpm. After the Windows job, so on a tag the release
+    # already exists and electron-builder adds these files to it rather than
+    # racing to create a second release (it uploads into a published release
+    # up to two hours old). The Windows job also sets the release notes.
+    needs: windows
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      # rpmbuild, which the .rpm target shells out to.
+      - name: Install rpm
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - run: npm ci
+
+      - name: Test the engine
+        run: npm test
+
+      - name: Build engine and app
+        run: npm run build
+
+      # On a tag this uploads the three packages, the AppImage's blockmap and
+      # latest-linux.yml, which the AppImage's updater reads. The .deb and
+      # .rpm update through the package manager instead.
+      - name: Build the Linux packages
+        working-directory: packages/app
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --linux AppImage deb rpm --publish ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
+
+      - name: Attach the packages to this run
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Embroider-Design-linux
+          path: |
+            packages/app/release/*.AppImage
+            packages/app/release/*.deb
+            packages/app/release/*.rpm
+            packages/app/release/latest-linux.yml
           retention-days: 7
