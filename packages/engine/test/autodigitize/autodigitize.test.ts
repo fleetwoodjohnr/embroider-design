@@ -6,6 +6,7 @@ import {
   compositeOn,
   createRgbaImage,
   fitWithin,
+  flattenTexture,
   hasTransparency,
   resizeRgba,
   setPixel,
@@ -77,6 +78,43 @@ describe('transparency', () => {
     expect(flat.data[0]).toBeCloseTo(127, -1);
     expect(flat.data[3]).toBe(255);
     expect(hasTransparency(flat)).toBe(false);
+  });
+});
+
+describe('flattenTexture', () => {
+  // Thread-textured artwork: a red square and a blue square side by side,
+  // each striped light and dark a row at a time, on a transparent ground.
+  function stitched(): RgbaImage {
+    const image = createRgbaImage(40, 20);
+    for (let y = 2; y < 18; y++) {
+      const shade = y % 2 === 0 ? 30 : -30;
+      for (let x = 2; x < 20; x++) setPixel(image, x, y, [190 + shade, 40, 40]);
+      for (let x = 20; x < 38; x++) setPixel(image, x, y, [40, 60, 170 + shade]);
+    }
+    return image;
+  }
+  const red = (image: RgbaImage, x: number, y: number): number => image.data[(y * image.width + x) * 4];
+  const blue = (image: RgbaImage, x: number, y: number): number => image.data[(y * image.width + x) * 4 + 2];
+
+  it('smooths the stitch texture inside an area into one colour', () => {
+    const flat = flattenTexture(stitched(), 3, 2);
+    for (let y = 6; y < 14; y++) {
+      expect(Math.abs(red(flat, 10, y) - 190)).toBeLessThan(8);
+      expect(Math.abs(blue(flat, 29, y) - 170)).toBeLessThan(8);
+    }
+  });
+
+  it('keeps the edge between two areas sharp, and the ground untouched', () => {
+    const before = stitched();
+    const flat = flattenTexture(before, 3, 2);
+    for (let y = 4; y < 16; y++) {
+      expect(red(flat, 19, y)).toBeGreaterThan(150);
+      expect(blue(flat, 19, y)).toBeLessThan(60);
+      expect(red(flat, 20, y)).toBeLessThan(60);
+      expect(blue(flat, 20, y)).toBeGreaterThan(130);
+    }
+    for (let i = 3; i < before.data.length; i += 4) expect(flat.data[i]).toBe(before.data[i]);
+    expect(flat.data.slice(0, 4)).toEqual(before.data.slice(0, 4));
   });
 });
 

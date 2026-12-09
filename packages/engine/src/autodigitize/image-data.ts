@@ -240,3 +240,88 @@ export function borderColor(image: RgbaImage): Rgb {
     ((bestKey & 0xf) << 4) | 8,
   ];
 }
+
+/**
+ * Smooths away thread texture while keeping the edges between areas sharp.
+ *
+ * Pictures of embroidery are lit stitch by stitch: a brown bag is rows of
+ * light and dark brown. Traced as they are, the rows become hundreds of
+ * streaks and flecks, each a patch to sew. This is a Kuwahara filter: every
+ * pixel takes the mean of whichever of the four `radius`-sized squares around
+ * it varies least, so inside an area it averages the texture out, and at an
+ * edge it takes the side it is on rather than blending the two.
+ *
+ * Only pixels at least half opaque are measured or changed, so a transparent
+ * ground's hidden colour never bleeds in, and alpha is returned untouched.
+ */
+export function flattenTexture(image: RgbaImage, radius = 3, passes = 2): RgbaImage {
+  let current = image;
+  for (let pass = 0; pass < passes; pass++) current = kuwaharaPass(current, radius);
+  return current;
+}
+
+function kuwaharaPass(image: RgbaImage, radius: number): RgbaImage {
+  const { width, height, data } = image;
+  const stride = width + 1;
+  const size = stride * (height + 1);
+  // Summed-area tables: pixel count, the three channel sums and the sum of
+  // squares, so each square's mean and variance costs four lookups.
+  const count = new Float64Array(size);
+  const sums = [new Float64Array(size), new Float64Array(size), new Float64Array(size)];
+  const squares = new Float64Array(size);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const pixel = (y * width + x) * 4;
+      const on = data[pixel + 3] >= 128 ? 1 : 0;
+      const at = (y + 1) * stride + x + 1;
+      const up = at - stride;
+      count[at] = on + count[up] + count[at - 1] - count[up - 1];
+      let square = 0;
+      for (let c = 0; c < 3; c++) {
+        const value = on * data[pixel + c];
+        sums[c][at] = value + sums[c][up] + sums[c][at - 1] - sums[c][up - 1];
+        square += value * data[pixel + c];
+      }
+      squares[at] = square + squares[up] + squares[at - 1] - squares[up - 1];
+    }
+  }
+  const box = (table: Float64Array, x0: number, y0: number, x1: number, y1: number): number =>
+    table[y1 * stride + x1] - table[y0 * stride + x1] - table[y1 * stride + x0] + table[y0 * stride + x0];
+
+  const result = new Uint8ClampedArray(data);
+  const mean = [0, 0, 0];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const pixel = (y * width + x) * 4;
+      if (data[pixel + 3] < 128) continue;
+      let best = Infinity;
+      for (let quadrant = 0; quadrant < 4; quadrant++) {
+        const left = quadrant & 1 ? x : x - radius;
+        const top = quadrant & 2 ? y : y - radius;
+        const x0 = Math.max(0, left);
+        const y0 = Math.max(0, top);
+        const x1 = Math.min(width, left + radius + 1);
+        const y1 = Math.min(height, top + radius + 1);
+        const n = box(count, x0, y0, x1, y1);
+        // A square mostly off the artwork describes the ground, not this area.
+        if (n * 2 < (x1 - x0) * (y1 - y0)) continue;
+        const r = box(sums[0], x0, y0, x1, y1) / n;
+        const g = box(sums[1], x0, y0, x1, y1) / n;
+        const b = box(sums[2], x0, y0, x1, y1) / n;
+        const variance = box(squares, x0, y0, x1, y1) / n - (r * r + g * g + b * b);
+        if (variance < best) {
+          best = variance;
+          mean[0] = r;
+          mean[1] = g;
+          mean[2] = b;
+        }
+      }
+      if (best < Infinity) {
+        result[pixel] = mean[0];
+        result[pixel + 1] = mean[1];
+        result[pixel + 2] = mean[2];
+      }
+    }
+  }
+  return { width, height, data: result };
+}
