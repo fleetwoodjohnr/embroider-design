@@ -33,7 +33,7 @@ export interface QuantizedImage {
   height: number;
 }
 
-const DEFAULT_COLORS = 6;
+export const DEFAULT_COLORS = 6;
 const MAX_COLORS = 64;
 
 function packRgb(r: number, g: number, b: number): number {

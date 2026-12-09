@@ -443,10 +443,21 @@ export function assessQuality(
     (layer) => layer.skipped && layer.warnings.length > 0 && layer.stitchCount === 0,
   ).length;
 
-  const checks: QualityCheck[] = [];
   if (stitchCount === 0) {
-    checks.push({ level: 'warn', title: 'Nothing to sew yet', detail: 'Add a shape, some text or a picture.' });
+    // The other checks would all pass vacuously, which reads as "ready".
+    return {
+      shortStitches,
+      longStitches,
+      longestStitch,
+      jumps,
+      trims,
+      emptyLayers,
+      checks: [
+        { level: 'warn', title: 'Nothing to sew yet', detail: 'Add a shape, some text or a picture.' },
+      ],
+    };
   }
+  const checks: QualityCheck[] = [];
   checks.push(
     hoopFit.fits
       ? { level: 'ok', title: 'Fits the hoop' }
@@ -484,7 +495,10 @@ export function assessQuality(
       detail: 'Fewer colours or a lighter density will shorten it.',
     });
   }
-  checks.push({ level: 'ok', title: `${plural(trims, 'trim')}, each one tied off` });
+  checks.push({
+    level: 'ok',
+    title: trims === 0 ? 'No thread trims needed' : `${plural(trims, 'trim')}, each one tied off`,
+  });
 
   return { shortStitches, longStitches, longestStitch, jumps, trims, emptyLayers, checks };
 }

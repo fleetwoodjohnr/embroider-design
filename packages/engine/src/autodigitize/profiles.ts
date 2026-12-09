@@ -213,25 +213,96 @@ function paletteError(image: RgbaImage, colors: number): number {
   return error / Math.max(1, quantized.indices.length);
 }
 
+/**
+ * Two flat colours this far apart (in the weighted distance above) are
+ * different threads — a pot and its darker rim measure about 75 — while the
+ * blends anti-aliasing leaves along an edge sit around 35–55 from the colours
+ * they blend.
+ */
+const DISTINCT_DISTANCE = 60;
+/** A flat colour covering this share of the artwork is worth a thread. */
+const DISTINCT_SHARE = 0.003;
+/** Clip-art: nearly every pixel sits in one of a few heavily used colours. */
+const FLAT_ARTWORK_SHARE = 0.8;
+
+/**
+ * How many clearly different flat colours a piece of clip-art uses, or 0 for
+ * anything that is not flat (a photo, a painting).
+ *
+ * The averaged error the elbow below works on cannot see a small colour: a
+ * flower's yellow centre barely moves it, so the yellow got no thread and was
+ * sewn in the nearest one — on a transparent picture, the background's white.
+ * Counting the colours outright, on the full-size picture where a small patch
+ * is still solid, catches it. Only opaque pixels count; the ground is the
+ * caller's to allow for.
+ */
+export function distinctFlatColours(image: RgbaImage): number {
+  const bins = new Map<number, { count: number; r: number; g: number; b: number }>();
+  let opaque = 0;
+  for (let i = 0; i < image.width * image.height; i++) {
+    const at = i * 4;
+    if (image.data[at + 3] < 250) continue;
+    const r = image.data[at];
+    const g = image.data[at + 1];
+    const b = image.data[at + 2];
+    const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+    const bin = bins.get(key);
+    if (bin) {
+      bin.count++;
+      bin.r += r;
+      bin.g += g;
+      bin.b += b;
+    } else {
+      bins.set(key, { count: 1, r, g, b });
+    }
+    opaque++;
+  }
+  if (opaque === 0) return 0;
+
+  const heavy = [...bins.values()]
+    .filter((bin) => bin.count / opaque >= DISTINCT_SHARE)
+    .sort((a, b) => b.count - a.count);
+  const covered = heavy.reduce((sum, bin) => sum + bin.count, 0) / opaque;
+  if (covered < FLAT_ARTWORK_SHARE) return 0;
+
+  const colours: Rgb[] = [];
+  for (const bin of heavy) {
+    const colour: Rgb = [bin.r / bin.count, bin.g / bin.count, bin.b / bin.count];
+    if (colours.every((other) => rgbDistance(colour[0], colour[1], colour[2], other) >= DISTINCT_DISTANCE)) {
+      colours.push(colour);
+    }
+  }
+  return colours.length;
+}
+
 /** Selects a useful palette without spending thread changes on imperceptible gains. */
 export function recommendTraceColors(
   image: RgbaImage,
   profile: ImageTraceProfile,
   context: ImageTraceContext,
+  /**
+   * 1 when the background will be removed. The palette measured here
+   * includes the ground, but the answer counts threads, and the tracer gives
+   * the ground a slot of its own on top of them.
+   */
+  groundSlot = 0,
 ): number {
   const { maxColors } = resolveTraceProfile(profile, context);
   const sample = fitWithin(image, 128);
   const threshold = profile === 'stitch-ready' ? 0.1 : 0.04;
   let previous = paletteError(sample, 2);
   let chosen = 2;
-  for (let colors = 3; colors <= maxColors; colors++) {
+  for (let colors = 3; colors <= maxColors + groundSlot; colors++) {
     const error = paletteError(sample, colors);
     const improvement = previous <= 1e-6 ? 0 : (previous - error) / previous;
     if (improvement < threshold) break;
     chosen = colors;
     previous = error;
   }
-  return Math.max(2, Math.min(maxColors, chosen));
+  // An opaque picture's page is one of its flat colours; a transparent one's
+  // ground was never counted.
+  const flat = distinctFlatColours(image) - (hasTransparency(image) ? 0 : groundSlot);
+  return Math.max(2, Math.min(maxColors, Math.max(chosen - groundSlot, flat)));
 }
 
 export function analyzeImageForTrace(
@@ -254,7 +325,7 @@ export function analyzeImageForTrace(
   return {
     profile,
     context,
-    colors: recommendTraceColors(image, profile, context),
+    colors: recommendTraceColors(image, profile, context, remove ? 1 : 0),
     backgroundMode: 'auto',
     backgroundConfidence,
     trimBackground: remove,

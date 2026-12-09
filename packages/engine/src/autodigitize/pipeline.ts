@@ -1,7 +1,7 @@
 import { boundingBoxOfMany } from '../geometry/path.js';
 import { groupRingsIntoRegions, type RingRegion } from '../geometry/regions.js';
 import { mmToUnits } from '../pattern/units.js';
-import { threadDistance, type ThreadColor } from '../pattern/thread.js';
+import { thread, threadDistance, type ThreadColor } from '../pattern/thread.js';
 import {
   borderColor,
   compositeOn,
@@ -20,7 +20,12 @@ import {
   reassignSmallComponents,
   smoothIndexMap,
 } from './partition.js';
-import { nearestPaletteIndex, quantizeImage, type QuantizeOptions } from './quantize.js';
+import {
+  DEFAULT_COLORS as DEFAULT_TRACE_COLORS,
+  nearestPaletteIndex,
+  quantizeImage,
+  type QuantizeOptions,
+} from './quantize.js';
 import { traceMaskRings } from './trace.js';
 import {
   imageBackgroundConfidence,
@@ -170,6 +175,62 @@ function entriesConsumedBy(mask: Mask, indices: Uint8Array, paletteSize: number)
   return consumed;
 }
 
+
+/** A colour holding this share of its entry's pixels is that entry's real colour. */
+const DOMINANT_SHARE = 0.3;
+
+/**
+ * Each palette entry's thread, taken from the colour most of its pixels
+ * actually have rather than from the entry's average.
+ *
+ * The quantizer's colour is a mean, and the anti-aliased rim around a small
+ * patch drags it: a flower's yellow centre came out a muddy khaki. Flat
+ * artwork has one exact colour per area, and that is the thread to match. An
+ * entry with no dominant colour — a gradient — keeps its mean.
+ */
+function dominantColours(
+  image: RgbaImage,
+  indices: Uint8Array,
+  background: Mask,
+  palette: readonly ThreadColor[],
+): ThreadColor[] {
+  const bins = new Map<number, number[]>();
+  const totals = new Array<number>(palette.length).fill(0);
+  for (let i = 0; i < indices.length; i++) {
+    if (background.data[i] !== 0) continue;
+    const at = i * 4;
+    const r = image.data[at];
+    const g = image.data[at + 1];
+    const b = image.data[at + 2];
+    const key = indices[i] * 4096 + (((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
+    const bin = bins.get(key);
+    if (bin) {
+      bin[0]++;
+      bin[1] += r;
+      bin[2] += g;
+      bin[3] += b;
+    } else {
+      bins.set(key, [1, r, g, b]);
+    }
+    totals[indices[i]]++;
+  }
+  const best = new Array<number[] | null>(palette.length).fill(null);
+  for (const [key, bin] of bins) {
+    const index = Math.floor(key / 4096);
+    const current = best[index];
+    if (!current || bin[0] > current[0]) best[index] = bin;
+  }
+  return palette.map((color, index) => {
+    const bin = best[index];
+    if (!bin || bin[0] < totals[index] * DOMINANT_SHARE) return color;
+    return thread(
+      Math.round(bin[1] / bin[0]),
+      Math.round(bin[2] / bin[0]),
+      Math.round(bin[3] / bin[0]),
+    );
+  });
+}
+
 /**
  * Maps every palette entry to the entry that stands for it after merging:
  * entries are visited most-used first, and each joins the first earlier
@@ -246,7 +307,15 @@ export function autoDigitizeImage(
   // is the image's own statement of where its background is.
   const working = transparent ? compositeOn(fitted) : fitted;
 
-  const quantized = quantizeImage(working, options);
+  // `colors` counts threads. The ground being removed is a colour too — the
+  // flattened transparency or the page — and quantizing to `colors` let it
+  // take one of the threads' slots, so the smallest real colour was folded
+  // into it and sewn as the background's white. Give the ground its own slot.
+  const groundSlot = removeBackground ? 1 : 0;
+  const quantized = quantizeImage(working, {
+    ...options,
+    colors: (options.colors ?? DEFAULT_TRACE_COLORS) + groundSlot,
+  });
   const paletteSize = quantized.palette.length;
   const unitsPerPixel = options.targetWidth / working.width;
   const designHeight = working.height * unitsPerPixel;
@@ -350,9 +419,10 @@ export function autoDigitizeImage(
 
   const colors: TracedColor[] = [];
   const droppedColors: ThreadColor[] = [];
+  const threads = dominantColours(working, indices, background, quantized.palette);
 
   for (let index = 0; index < paletteSize; index++) {
-    const color = quantized.palette[index];
+    const color = threads[index];
     if (pixelCounts[index] === 0) {
       // An entry the flood consumed is the ground doing its job, and one merged
       // into a near-identical colour lives on in that colour. An entry that
