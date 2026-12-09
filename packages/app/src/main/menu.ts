@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, shell, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, dialog, Menu, shell, type MenuItemConstructorOptions } from 'electron';
 import { IPC, type MenuCommand } from '../shared/ipc-contract.js';
 import { checkForUpdatesInteractive } from './updater.js';
 
@@ -39,7 +39,8 @@ export function buildMenu(getWindow: () => BrowserWindow | null): Menu {
         { type: 'separator' },
         { label: 'Export to machine file…', accelerator: 'CmdOrCtrl+E', click: send('export') },
         { type: 'separator' },
-        { role: 'quit', label: 'Exit' },
+        // "Exit" is the Windows word; GNOME and KDE both say Quit.
+        { role: 'quit', label: process.platform === 'win32' ? 'Exit' : 'Quit' },
       ],
     },
     {
@@ -72,7 +73,8 @@ export function buildMenu(getWindow: () => BrowserWindow | null): Menu {
         // with: Ctrl+Shift+ the first letter of the operation.
         { label: 'Weld', accelerator: 'CmdOrCtrl+Shift+W', click: send('combine-union') },
         { label: 'Subtract', accelerator: 'CmdOrCtrl+Shift+X', click: send('combine-subtract') },
-        { label: 'Overlap', accelerator: 'CmdOrCtrl+Shift+I', click: send('combine-intersect') },
+        // Not Ctrl+Shift+I: that imports a sheet of icons. O for Overlap.
+        { label: 'Overlap', accelerator: 'CmdOrCtrl+Shift+O', click: send('combine-intersect') },
         { label: 'Exclude', accelerator: 'CmdOrCtrl+Shift+E', click: send('combine-exclude') },
         { type: 'separator' },
         { label: 'Hollow…', accelerator: 'CmdOrCtrl+Shift+H', click: send('hollow') },
@@ -90,14 +92,17 @@ export function buildMenu(getWindow: () => BrowserWindow | null): Menu {
         { type: 'separator' },
         { label: 'Shapes and icons', accelerator: 'CmdOrCtrl+L', click: send('shapes') },
         {
-          label: 'Stitch preview',
+          label: 'Design / stitches view',
           accelerator: 'CmdOrCtrl+P',
           click: send('toggle-preview'),
         },
         { type: 'separator' },
-        { role: 'reload' },
-        { role: 'toggleDevTools' },
+        { label: 'Keyboard shortcuts', accelerator: 'F1', click: send('shortcuts') },
         { role: 'togglefullscreen' },
+        // Reloading drops unsaved work without asking, and DevTools is for us.
+        ...(app.isPackaged
+          ? []
+          : ([{ type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }] as const)),
       ],
     },
     {
@@ -116,7 +121,22 @@ export function buildMenu(getWindow: () => BrowserWindow | null): Menu {
           },
         },
         { type: 'separator' },
-        { label: `About Embroider Design ${app.getVersion()}`, click: send('about') },
+        {
+          label: 'About Embroider Design',
+          click: () => {
+            const window = getWindow();
+            const options = {
+              type: 'info' as const,
+              title: 'About Embroider Design',
+              message: `Embroider Design ${app.getVersion()}`,
+              detail:
+                'Free, open-source embroidery design for Windows and Linux.\n\n' +
+                'Always stitch a small test on scrap fabric before trusting a design ' +
+                'on something that matters.\n\nMIT licence. ' + HELP_URL,
+            };
+            void (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
+          },
+        },
       ],
     },
   ];

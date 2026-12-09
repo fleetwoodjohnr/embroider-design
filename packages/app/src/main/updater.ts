@@ -11,10 +11,11 @@ import { IPC, type UpdateState } from '../shared/ipc-contract.js';
  * installed underneath the user — the new version is fetched quietly and
  * applied on the next restart, or immediately if they ask for it.
  *
- * Requires the app to be packaged and signed-or-not-signed NSIS from
- * electron-builder with `publish: github`; in development `autoUpdater` has no
- * `app-update.yml` to read and every check is reported as unsupported rather
- * than as an error.
+ * Requires a packaged build from electron-builder with `publish: github`: the
+ * Windows installer, or on Linux the AppImage, .deb or .rpm (the last two
+ * install through pkexec, so they ask for a password). In development
+ * `autoUpdater` has no `app-update.yml` to read and every check is reported as
+ * unsupported rather than as an error.
  */
 
 // electron-updater is CommonJS; the named export is not reachable under ESM.
@@ -45,7 +46,16 @@ function publish(next: UpdateState): void {
  * calling the updater without it throws rather than returning a useful answer.
  */
 export function updatesSupported(): boolean {
-  return app.isPackaged;
+  return app.isPackaged && !isLinuxSystemPackage();
+}
+
+/**
+ * A .deb or .rpm install. The release's `latest-linux.yml` describes only the
+ * AppImage, and replacing files under /opt needs root anyway, so these update
+ * through the package manager — a check here would only ever report an error.
+ */
+function isLinuxSystemPackage(): boolean {
+  return process.platform === 'linux' && !process.env.APPIMAGE;
 }
 
 export function currentUpdateState(): UpdateState {
@@ -56,7 +66,9 @@ export async function checkForUpdates(userInitiated = false): Promise<UpdateStat
   if (!updatesSupported()) {
     publish({
       status: 'unsupported',
-      message: 'Updates apply to the installed app. This is a development build.',
+      message: isLinuxSystemPackage()
+        ? 'This copy was installed as a .deb or .rpm package. Install the new package from the releases page to update.'
+        : 'Updates apply to the installed app. This is a development build.',
     });
     return state;
   }
@@ -123,7 +135,10 @@ export function registerUpdater(getWindow: () => BrowserWindow | null): void {
 
   // Fetch in the background, but never install without being asked.
   autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
+  // A .deb or .rpm installs through pkexec, which would put a password prompt
+  // in front of every quit. Those wait for the Restart button instead; Windows
+  // and the AppImage replace themselves without asking for anything.
+  autoUpdater.autoInstallOnAppQuit = process.platform !== 'linux' || Boolean(process.env.APPIMAGE);
   autoUpdater.allowPrerelease = false;
 
   autoUpdater.on('update-available', (info) => {

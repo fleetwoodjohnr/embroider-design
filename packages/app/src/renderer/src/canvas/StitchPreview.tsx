@@ -6,8 +6,9 @@ import {
 } from '@embroider-design/engine';
 import { useDocumentStore } from '../state/document-store.js';
 import { useUiStore } from '../state/ui-store.js';
-import { DARK_THEME, LIGHT_THEME, drawHoop, toDocument } from './render.js';
+import { drawHoop, readCanvasTheme, toDocument } from './render.js';
 import { drawPattern } from './preview-render.js';
+import { UiIcon } from '../components/UiIcon.js';
 
 /**
  * The stitch-out preview.
@@ -37,7 +38,8 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
   const view = useDocumentStore((state) => state.view);
   const showGrid = useDocumentStore((state) => state.showGrid);
   const themeName = useUiStore((state) => state.theme);
-  const theme = themeName === 'dark' ? DARK_THEME : LIGHT_THEME;
+  // Re-read when the theme flips; the colours live in the stylesheet.
+  const theme = useMemo(() => readCanvasTheme(), [themeName]);
   const store = useDocumentStore;
 
   const total = compiled?.pattern.stitches.length ?? 0;
@@ -100,9 +102,14 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
   }, [draw]);
 
   useEffect(() => {
-    const onResize = (): void => draw();
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    const container = containerRef.current;
+    if (!container) return;
+    const observer = new ResizeObserver(() => {
+      useDocumentStore.getState().keepHoopFitted(container.clientWidth, container.clientHeight);
+      draw();
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
   }, [draw]);
 
   useEffect(() => {
@@ -189,7 +196,9 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
             setPlaying((value) => !value);
           }}
           disabled={total === 0}
+          aria-label={playing ? 'Pause' : 'Play the sew-out'}
         >
+          <UiIcon name={playing ? 'pause' : 'play'} size={18} />
           {playing ? 'Pause' : 'Play'}
         </button>
         <button
@@ -201,6 +210,7 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
           }}
           disabled={total === 0}
         >
+          <UiIcon name="rewind" size={18} style={{ transform: 'scaleX(-1)' }} />
           Show all
         </button>
         <input
@@ -236,7 +246,7 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
             checked={showJumps}
             onChange={(event) => setShowJumps(event.target.checked)}
           />
-          Jumps &amp; trims
+          Show jumps &amp; trims
         </label>
       </div>
 

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { threadFromHex, threadToHex, type ThreadColor } from '@embroider-design/engine';
+import { UiIcon } from './UiIcon.js';
 
 /**
  * Small form controls.
@@ -222,11 +223,28 @@ export function PanelSection({
   title,
   children,
   action,
+  collapsible = false,
+  defaultOpen = true,
 }: {
   title: string;
   children: ReactNode;
   action?: ReactNode;
+  /** Folds away under its heading; the browser keeps the open state. */
+  collapsible?: boolean;
+  defaultOpen?: boolean;
 }): JSX.Element {
+  if (collapsible) {
+    return (
+      <details className="panel-section panel-collapsible" open={defaultOpen}>
+        <summary className="panel-section-header">
+          <h3>{title}</h3>
+          {action}
+          <UiIcon name="chevron-down" size={16} className="section-chevron" />
+        </summary>
+        <div className="panel-section-body">{children}</div>
+      </details>
+    );
+  }
   return (
     <section className="panel-section">
       <header className="panel-section-header">

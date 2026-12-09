@@ -127,11 +127,19 @@ interface DocumentState {
   setView(view: Partial<ViewTransform>): void;
   zoomBy(factor: number, centerX?: number, centerY?: number): void;
   fitToHoop(viewportWidth: number, viewportHeight: number): void;
+  /** Re-fits after a resize, unless the user has zoomed or panned since. */
+  keepHoopFitted(viewportWidth: number, viewportHeight: number): void;
   togglePreview(): void;
   toggleGrid(): void;
 }
 
 const INITIAL_ZOOM = 0.35;
+// Room round the hoop's field for its drawn ring (up to 66 px), and below it
+// for the floating toolbar.
+const FIT_MARGIN = 80;
+const FIT_TOOLBAR = 72;
+// The view fitToHoop last produced; still current means nobody moved it since.
+let fittedView: ViewTransform | null = null;
 const HISTORY_LIMIT = 100;
 
 let historyPast: DesignDocument[] = [];
@@ -577,21 +585,24 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
   fitToHoop: (viewportWidth, viewportHeight) => {
     const state = get();
     const size = hoopSizeUnits(state.document.hoop, state.document.hoopOrientation);
-    const margin = 48;
+    const tall = viewportHeight - FIT_TOOLBAR;
     const zoom = Math.max(
       0.05,
       Math.min(
-        (viewportWidth - margin * 2) / size.width,
-        (viewportHeight - margin * 2) / size.height,
+        (viewportWidth - FIT_MARGIN * 2) / size.width,
+        (tall - FIT_MARGIN * 2) / size.height,
       ),
     );
-    set({
-      view: {
-        zoom,
-        panX: (viewportWidth - size.width * zoom) / 2,
-        panY: (viewportHeight - size.height * zoom) / 2,
-      },
-    });
+    fittedView = {
+      zoom,
+      panX: (viewportWidth - size.width * zoom) / 2,
+      panY: (tall - size.height * zoom) / 2,
+    };
+    set({ view: fittedView });
+  },
+
+  keepHoopFitted: (viewportWidth, viewportHeight) => {
+    if (get().view === fittedView) get().fitToHoop(viewportWidth, viewportHeight);
   },
 
   togglePreview: () => {

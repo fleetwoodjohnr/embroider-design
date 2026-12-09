@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { app } from 'electron';
@@ -52,7 +52,7 @@ export function bundledFontDirectory(): string {
  * Where fonts the user installs through the app live: under `userData`, for
  * the same reasons the custom shape library does — per-user, writable without
  * elevation, and it survives an upgrade. These are app-private; nothing here
- * registers them with Windows.
+ * registers them with the operating system.
  */
 export function userFontDirectory(): string {
   return join(app.getPath('userData'), 'fonts');
@@ -71,19 +71,37 @@ function fontDirectories(): string[] {
   const localAppData = process.env.LOCALAPPDATA;
   if (localAppData) directories.push(join(localAppData, 'Microsoft', 'Windows', 'Fonts'));
 
-  // Harmless on Windows, and lets the engine's own font handling be exercised
-  // when the app is run on another platform during development.
   if (process.platform === 'darwin') {
     directories.push('/System/Library/Fonts', '/Library/Fonts', join(homedir(), 'Library/Fonts'));
   } else if (process.platform === 'linux') {
-    directories.push('/usr/share/fonts', join(homedir(), '.local/share/fonts'));
+    // The fontconfig defaults. Debian and Ubuntu nest two levels deep
+    // (`truetype/<package>/`), which is why the scan below recurses.
+    const dataDirectories = (process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share')
+      .split(':')
+      .filter(Boolean);
+    const dataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local/share');
+    for (const base of [dataHome, ...dataDirectories]) directories.push(join(base, 'fonts'));
+    directories.push(join(homedir(), '.fonts'));
   }
   return directories;
 }
 
-async function collectFrom(directory: string, depth: number, out: FontFileInfo[]): Promise<void> {
+/** Deep enough for any distro's layout; shallow enough that a stray link cannot run away. */
+const MAX_FONT_DEPTH = 6;
+
+async function collectFrom(
+  directory: string,
+  depth: number,
+  out: FontFileInfo[],
+  visited: Set<string>,
+): Promise<void> {
   let entries;
   try {
+    // Symlinked directories are followed, so the real path is what marks a
+    // directory as seen: a link back up the tree must not loop forever.
+    const real = await realpath(directory);
+    if (visited.has(real)) return;
+    visited.add(real);
     entries = await readdir(directory, { withFileTypes: true });
   } catch {
     // A font directory that does not exist on this machine is normal.
@@ -92,11 +110,22 @@ async function collectFrom(directory: string, depth: number, out: FontFileInfo[]
 
   for (const entry of entries) {
     const full = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      if (depth > 0) await collectFrom(full, depth - 1, out);
+    let isDirectory = entry.isDirectory();
+    let isFile = entry.isFile();
+    if (entry.isSymbolicLink()) {
+      try {
+        const target = await stat(full);
+        isDirectory = target.isDirectory();
+        isFile = target.isFile();
+      } catch {
+        continue; // A dangling link.
+      }
+    }
+    if (isDirectory) {
+      if (depth > 0) await collectFrom(full, depth - 1, out, visited);
       continue;
     }
-    if (!entry.isFile() || !isFontFile(entry.name)) continue;
+    if (!isFile || !isFontFile(entry.name)) continue;
     try {
       const info = await stat(full);
       out.push({ path: full, byteSize: info.size, mtimeMs: info.mtimeMs });
@@ -116,11 +145,16 @@ async function collectFrom(directory: string, depth: number, out: FontFileInfo[]
 export async function listFontFiles(): Promise<FontFileInfo[]> {
   const out: FontFileInfo[] = [];
   const seen = new Set<string>();
+  const visited = new Set<string>();
+  // Windows paths are case-insensitive; Linux ones are not, and folding them
+  // there would merge two different files.
+  const keyOf = (path: string): string =>
+    process.platform === 'win32' ? path.toLowerCase() : path;
   for (const directory of fontDirectories()) {
     const found: FontFileInfo[] = [];
-    await collectFrom(directory, 1, found);
+    await collectFrom(directory, MAX_FONT_DEPTH, found, visited);
     for (const font of found) {
-      const key = font.path.toLowerCase();
+      const key = keyOf(font.path);
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(font);

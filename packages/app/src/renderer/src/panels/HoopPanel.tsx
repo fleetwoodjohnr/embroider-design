@@ -22,8 +22,6 @@ export function HoopPanel({ compiled }: { compiled: CompileResult | null }): JSX
   const document = useDocumentStore((state) => state.document);
   const setHoop = useDocumentStore((state) => state.setHoop);
   const updateLayer = useDocumentStore((state) => state.updateLayer);
-  const showGrid = useDocumentStore((state) => state.showGrid);
-  const toggleGrid = useDocumentStore((state) => state.toggleGrid);
 
   const fit = compiled?.hoopFit ?? null;
 
@@ -64,12 +62,6 @@ export function HoopPanel({ compiled }: { compiled: CompileResult | null }): JSX
           ]}
           onChange={(orientation) => setHoop(document.hoop, orientation)}
         />
-        <label className="checkbox-field">
-          <input type="checkbox" checked={showGrid} onChange={toggleGrid} />
-          <span>
-            Show grid<span className="field-hint">10 mm minor, 50 mm major</span>
-          </span>
-        </label>
       </PanelSection>
 
       <PanelSection title="Fit">
@@ -100,7 +92,7 @@ export function HoopPanel({ compiled }: { compiled: CompileResult | null }): JSX
               )}
             </dl>
             {!fit.fits && (
-              <button type="button" onClick={shrinkToFit}>
+              <button type="button" className="primary" onClick={shrinkToFit}>
                 Shrink everything to fit
               </button>
             )}
@@ -108,11 +100,11 @@ export function HoopPanel({ compiled }: { compiled: CompileResult | null }): JSX
         )}
       </PanelSection>
 
-      <PanelSection title="Machine notes">
+      <PanelSection title="Good to know">
         <p className="muted small">
-          The Brother PE900 sews at about 650 stitches a minute and trims jumps automatically.
-          Designs beyond roughly 30,000 stitches get stiff and take over an hour; a hoop-sized
-          design usually lands between 10,000 and 25,000.
+          A home machine sews about 600–800 stitches a minute. Designs past roughly 30,000
+          stitches get stiff and take over an hour; a hoop-sized design usually lands between
+          10,000 and 25,000.
         </p>
       </PanelSection>
     </>

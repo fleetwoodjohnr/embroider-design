@@ -3,12 +3,10 @@ import type { FontDescriptor } from './font-loader.js';
 /**
  * Organising the fonts already installed on the machine.
  *
- * No fonts ship with this application. A Windows install has 150+ faces
- * sitting in `C:\Windows\Fonts` that the user already has the right to use,
- * and bundling half a dozen more would only add a licensing surface and a
- * shorter list. The app enumerates and parses those files; everything here is
- * the pure part — dedupe, group, sort, search — so it can be tested without a
- * filesystem.
+ * Most of the list is the machine's own fonts, which the user already has the
+ * right to use, plus a small bundled set of script faces. The app enumerates
+ * and parses those files; everything here is the pure part — dedupe, group,
+ * sort, search — so it can be tested without a filesystem.
  */
 
 export interface FontCatalogEntry extends FontDescriptor {

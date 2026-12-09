@@ -1,5 +1,5 @@
 import { readFile, stat, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import {
   IPC,
@@ -20,19 +20,38 @@ import { checkForUpdates, currentUpdateState, installUpdate } from './updater.js
  * disagree with what the renderer thinks the document is.
  */
 
-const PROJECT_FILTER = { name: 'Embroider Design project', extensions: ['embd'] };
+/**
+ * Both cases of every extension. Windows matches filters case-insensitively;
+ * GTK on Linux does not, and machine files off a USB stick are usually
+ * upper-case — `DESIGN.PES` would simply not be listed.
+ */
+function anyCase(extensions: string[]): string[] {
+  return extensions.flatMap((extension) => [extension, extension.toUpperCase()]);
+}
+
+const PROJECT_FILTER = { name: 'Embroider Design project', extensions: anyCase(['embd']) };
 const IMAGE_FILTER = {
   name: 'Images',
-  extensions: ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg'],
+  extensions: anyCase(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg']),
 };
 const EMBROIDERY_FILTER = {
   name: 'Embroidery files',
-  extensions: ['pes', 'dst', 'exp', 'jef', 'vp3', 'xxx', 'pec'],
+  extensions: anyCase(['pes', 'dst', 'exp', 'jef', 'vp3', 'xxx', 'pec']),
 };
 const PACKAGE_FILTER = {
   name: 'Font and icon packages',
-  extensions: ['zip', 'embpkg'],
+  extensions: anyCase(['zip', 'embpkg']),
 };
+
+/**
+ * The path with `extension` added when the user typed a name without one.
+ * The Windows dialog does this itself; Linux dialogs do not, and a machine
+ * will not list a design called `rose` that should have been `rose.pes`.
+ */
+export function withExtension(path: string, extension: string): string {
+  const wanted = `.${extension.replace(/^\./, '')}`;
+  return extname(path).toLowerCase() === wanted.toLowerCase() ? path : `${path}${wanted}`;
+}
 
 /**
  * Refused before reading. Mirrors the engine's `MAX_PACKAGE_BYTES` — main does
@@ -87,7 +106,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
           filters: [PROJECT_FILTER],
         });
         if (result.canceled || !result.filePath) return null;
-        path = result.filePath;
+        path = withExtension(result.filePath, 'embd');
       }
       await writeFile(path, text, 'utf8');
       return { path, name: basename(path), text };
@@ -155,8 +174,9 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
         filters: [{ name: request.formatName, extensions: [extension] }],
       });
       if (result.canceled || !result.filePath) return null;
-      await writeFile(result.filePath, Buffer.from(data));
-      return result.filePath;
+      const path = withExtension(result.filePath, extension);
+      await writeFile(path, Buffer.from(data));
+      return path;
     },
   );
 
@@ -168,7 +188,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     if (!window) return null;
     const result = await dialog.showOpenDialog(window, {
       title: 'Add a font file',
-      filters: [{ name: 'Fonts', extensions: ['ttf', 'otf'] }],
+      filters: [{ name: 'Fonts', extensions: anyCase(['ttf', 'otf']) }],
       properties: ['openFile'],
     });
     if (result.canceled || result.filePaths.length === 0) return null;

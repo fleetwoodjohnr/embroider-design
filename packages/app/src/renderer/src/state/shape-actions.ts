@@ -1,6 +1,9 @@
 import {
   canCombine,
   combineLayers,
+  createTextLayer,
+  hoopSizeUnits,
+  mmToUnits,
   customShapeFromLayers,
   hollowLayer,
   outlineLayer,
@@ -12,6 +15,7 @@ import {
 import { useDocumentStore } from './document-store.js';
 import { useCustomShapeStore } from './custom-shape-store.js';
 import { useFontStore } from './font-store.js';
+import { layerOutline, outlineBounds } from '../canvas/geometry.js';
 
 /**
  * The shape operations, in one place.
@@ -101,4 +105,35 @@ export async function saveSelectionAsShape(name: string): Promise<string> {
   return ok
     ? `Saved “${shape.name}” — find it under My shapes.`
     : 'That shape could not be written to disk.';
+}
+
+/**
+ * Adds a line of text in the middle of the hoop and selects it, so the
+ * inspector opens on it with the words ready to type over. Centred by its
+ * measured outline, which needs the font, so this waits for it to load.
+ */
+export async function addTextInHoop(): Promise<void> {
+  const { hoop, hoopOrientation, layers } = useDocumentStore.getState().document;
+  const size = hoopSizeUnits(hoop, hoopOrientation);
+  const fonts = useFontStore.getState();
+  const entry = fonts.catalog[0] ?? null;
+  const font: FontReference = entry
+    ? { path: entry.path, family: entry.family, subfamily: entry.subfamily }
+    : { family: 'Arial' };
+  const centre = { x: size.width / 2, y: size.height / 2 };
+  let layer = createTextLayer('Text', font, mmToUnits(14), { index: layers.length, origin: centre });
+  const loaded = entry ? await fonts.ensureLoaded(entry.path) : null;
+  const bounds = loaded ? outlineBounds(layerOutline(layer, loaded)) : null;
+  if (bounds) {
+    layer = {
+      ...layer,
+      origin: {
+        x: layer.origin.x + centre.x - (bounds.minX + bounds.maxX) / 2,
+        y: layer.origin.y + centre.y - (bounds.minY + bounds.maxY) / 2,
+      },
+    };
+  }
+  const state = useDocumentStore.getState();
+  state.setTool('select');
+  state.addLayer(layer);
 }

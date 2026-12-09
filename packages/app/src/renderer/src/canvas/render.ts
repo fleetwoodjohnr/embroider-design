@@ -51,6 +51,7 @@ export function rotateGapFor(view: ViewTransform): number {
 export interface CanvasTheme {
   background: string;
   hoop: string;
+  hoopInner: string;
   hoopFill: string;
   grid: string;
   gridMajor: string;
@@ -59,27 +60,29 @@ export interface CanvasTheme {
   outsideHoop: string;
 }
 
-export const DARK_THEME: CanvasTheme = {
-  background: '#16181c',
-  hoop: '#5a6270',
-  hoopFill: '#1e2128',
-  grid: '#252932',
-  gridMajor: '#31384a',
-  selection: '#4c9aff',
-  handle: '#ffffff',
-  outsideHoop: 'rgba(214, 69, 69, 0.10)',
-};
-
-export const LIGHT_THEME: CanvasTheme = {
-  background: '#eee8de',
-  hoop: '#9d8f82',
-  hoopFill: '#fffdf9',
-  grid: '#eee8df',
-  gridMajor: '#d9cfc3',
-  selection: '#08766a',
-  handle: '#ffffff',
-  outsideHoop: 'rgba(184, 75, 64, 0.08)',
-};
+/**
+ * The canvas palette, read from the stylesheet.
+ *
+ * One set of colours, defined once in `styles.css` as `--canvas-*`, so the
+ * chrome and the drawing surface cannot drift apart. The UI store sets the
+ * theme attribute before anything renders, so these are always current.
+ */
+export function readCanvasTheme(): CanvasTheme {
+  const style = getComputedStyle(window.document.documentElement);
+  const read = (name: string, fallback: string): string =>
+    style.getPropertyValue(`--canvas-${name}`).trim() || fallback;
+  return {
+    background: read('bg', '#e9e3d9'),
+    hoop: read('hoop', '#b58a5a'),
+    hoopInner: read('hoop-inner', '#d9b88f'),
+    hoopFill: read('fabric', '#fffdf8'),
+    grid: read('grid', '#efe9df'),
+    gridMajor: read('grid-major', '#ddd2c4'),
+    selection: read('selection', '#0b7a6c'),
+    handle: read('handle', '#ffffff'),
+    outsideHoop: read('outside', 'rgba(184, 75, 64, 0.08)'),
+  };
+}
 
 export function toScreen(view: ViewTransform, point: Point): Point {
   return { x: point.x * view.zoom + view.panX, y: point.y * view.zoom + view.panY };
@@ -150,9 +153,76 @@ export function drawHoop(
     }
   }
 
-  context.strokeStyle = theme.hoop;
-  context.lineWidth = 2;
+  // The sewing field's edge: dashed, because the needle may go right up to it
+  // but it is not a physical thing.
+  context.save();
+  context.strokeStyle = theme.gridMajor;
+  context.lineWidth = 1;
+  context.setLineDash([6, 4]);
   context.strokeRect(origin.x + 0.5, origin.y + 0.5, width, height);
+  context.restore();
+
+  drawHoopFrame(context, origin, width, height, view.zoom, theme);
+}
+
+/**
+ * The hoop itself, drawn around the sewing field as a rounded wooden ring
+ * with the clamp screw at the top — so the canvas reads as fabric in a hoop
+ * rather than as a box, and the field's edge reads as a limit.
+ */
+function drawHoopFrame(
+  context: CanvasRenderingContext2D,
+  origin: Point,
+  width: number,
+  height: number,
+  zoom: number,
+  theme: CanvasTheme,
+): void {
+  // About 6 mm of fabric shows between the field and the ring, and the ring is
+  // about 8 mm wide — clamped, so it stays visible zoomed out and sane zoomed in.
+  const gap = Math.max(6, Math.min(36, mmToUnits(6) * zoom));
+  const ring = Math.max(5, Math.min(30, mmToUnits(8) * zoom));
+  const x = origin.x - gap - ring / 2;
+  const y = origin.y - gap - ring / 2;
+  const w = width + 2 * gap + ring;
+  const h = height + 2 * gap + ring;
+  const radius = Math.min(w, h) * 0.22;
+
+  context.save();
+  // Fabric showing inside the ring but outside the field.
+  context.beginPath();
+  context.roundRect(x, y, w, h, radius);
+  context.rect(origin.x, origin.y, width, height);
+  context.fillStyle = theme.hoopFill;
+  context.globalAlpha = 0.6;
+  context.fill('evenodd');
+  context.globalAlpha = 1;
+
+  context.beginPath();
+  context.roundRect(x, y, w, h, radius);
+  context.lineWidth = ring;
+  context.strokeStyle = theme.hoop;
+  context.stroke();
+  context.lineWidth = Math.max(1, ring * 0.35);
+  context.strokeStyle = theme.hoopInner;
+  context.stroke();
+
+  // The clamp: two lugs and a screw across the top.
+  const lugWidth = ring * 1.6;
+  const lugHeight = ring * 1.5;
+  const centre = x + w / 2;
+  context.fillStyle = theme.hoop;
+  context.beginPath();
+  context.roundRect(centre - lugWidth * 1.15, y - lugHeight, lugWidth, lugHeight + ring / 2, ring * 0.3);
+  context.roundRect(centre + lugWidth * 0.15, y - lugHeight, lugWidth, lugHeight + ring / 2, ring * 0.3);
+  context.fill();
+  context.strokeStyle = theme.hoopInner;
+  context.lineWidth = Math.max(1.5, ring * 0.3);
+  context.beginPath();
+  context.moveTo(centre - lugWidth * 1.5, y - lugHeight * 0.55);
+  context.lineTo(centre + lugWidth * 1.5, y - lugHeight * 0.55);
+  context.stroke();
+  context.restore();
 }
 
 export function drawLayer(

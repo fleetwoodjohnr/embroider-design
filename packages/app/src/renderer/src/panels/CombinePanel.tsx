@@ -64,7 +64,7 @@ export function CombinePanel(): JSX.Element | null {
   const skipped = selectedCount - usableCount;
 
   return (
-    <PanelSection title="Combine shapes">
+    <PanelSection title="Shape tools" collapsible defaultOpen={false}>
       {usableCount < 2 ? (
         <p className="muted small">Select two or more shapes to weld, subtract or overlap them.</p>
       ) : (

@@ -16,6 +16,10 @@ import {
 } from '@embroider-design/engine';
 import { useDocumentStore } from '../state/document-store.js';
 import { useCustomShapeStore } from '../state/custom-shape-store.js';
+import { useUiStore } from '../state/ui-store.js';
+import { askText, confirmAction } from '../components/Dialog.js';
+import { MenuButton } from '../components/MenuButton.js';
+import { UiIcon } from '../components/UiIcon.js';
 
 /**
  * The shape and icon library.
@@ -150,6 +154,7 @@ export function ShapesPanel(): JSX.Element {
   const moveToCollection = useCustomShapeStore((state) => state.moveToCollection);
   const hide = useCustomShapeStore((state) => state.hide);
   const unhideAll = useCustomShapeStore((state) => state.unhideAll);
+  const openShapes = useUiStore((state) => state.openShapes);
 
   useEffect(() => {
     if (!customLoaded) void loadCustom();
@@ -231,17 +236,17 @@ export function ShapesPanel(): JSX.Element {
       return next;
     });
 
-  const deletePicked = (): void => {
+  const deletePicked = async (): Promise<void> => {
     if (pickedCustom.length === 0) return;
-    if (
-      !window.confirm(
-        `Delete ${pickedCustom.length} shape${pickedCustom.length === 1 ? '' : 's'} from your library?\n\n` +
-          'This cannot be undone. Designs that already used them keep their own copy of the ' +
-          'geometry and are not affected.',
-      )
-    ) {
-      return;
-    }
+    const sure = await confirmAction({
+      title: `Delete ${pickedCustom.length} shape${pickedCustom.length === 1 ? '' : 's'}?`,
+      message:
+        'They are removed from your library for good. Designs that already used them keep ' +
+        'their own copy and are not affected.',
+      confirm: 'Delete',
+      danger: true,
+    });
+    if (!sure) return;
     void removeMany(pickedCustom.map((shape) => shape.id));
     stopSelecting();
   };
@@ -252,32 +257,51 @@ export function ShapesPanel(): JSX.Element {
     stopSelecting();
   };
 
-  const movePicked = (): void => {
+  const movePicked = async (): Promise<void> => {
     if (pickedCustom.length === 0) return;
-    const answer = window.prompt(
-      `Move ${pickedCustom.length} shape${pickedCustom.length === 1 ? '' : 's'} to which collection?\n` +
-        'Leave it empty to take them out of any collection.',
-      pickedCustom[0].collection ?? '',
-    );
+    const answer = await askText({
+      title: `Move ${pickedCustom.length} shape${pickedCustom.length === 1 ? '' : 's'}`,
+      message: 'Leave the name empty to take them out of any collection.',
+      label: 'Collection',
+      initial: pickedCustom[0].collection ?? '',
+      confirm: 'Move',
+    });
     if (answer === null) return;
     void moveToCollection(pickedCustom.map((shape) => shape.id), answer.trim() || null);
     stopSelecting();
   };
 
-  const deleteCollection = (name: string): void => {
+  const deleteCollection = async (name: string): Promise<void> => {
     const doomed = customShapes.filter((shape) => shape.collection === name);
     if (doomed.length === 0) return;
-    if (
-      !window.confirm(
-        `Delete all ${doomed.length} shape${doomed.length === 1 ? '' : 's'} in “${name}”?\n\n` +
-          'This cannot be undone. Designs that already used them keep their own copy of the ' +
-          'geometry and are not affected.',
-      )
-    ) {
-      return;
-    }
+    const sure = await confirmAction({
+      title: `Delete the “${name}” collection?`,
+      message:
+        `All ${doomed.length} shape${doomed.length === 1 ? '' : 's'} in it are removed for good. ` +
+        'Designs that already used them are not affected.',
+      confirm: 'Delete collection',
+      danger: true,
+    });
+    if (!sure) return;
     void removeMany(doomed.map((shape) => shape.id));
     setSelection({ kind: 'all' });
+  };
+
+  const renameShape = async (shape: LibraryShape): Promise<void> => {
+    const next = await askText({ title: 'Rename shape', initial: shape.name, confirm: 'Rename' });
+    if (next !== null && next.trim()) void renameCustom(shape.id, next.trim());
+  };
+
+  const deleteShape = async (shape: LibraryShape): Promise<void> => {
+    // Designs that already used it keep their own copy of the geometry, so
+    // this only removes it from the library.
+    const sure = await confirmAction({
+      title: `Delete “${shape.name}”?`,
+      message: 'It is removed from your shapes. Designs that already used it are not affected.',
+      confirm: 'Delete',
+      danger: true,
+    });
+    if (sure) void removeCustom(shape.id);
   };
 
   const chip = (label: string, value: Selection, key: string): JSX.Element => (
@@ -322,7 +346,7 @@ export function ShapesPanel(): JSX.Element {
           <button
             type="button"
             className="link"
-            onClick={() => deleteCollection(selection.name)}
+            onClick={() => void deleteCollection(selection.name)}
           >
             Delete this collection
           </button>
@@ -333,8 +357,8 @@ export function ShapesPanel(): JSX.Element {
         selection.id === 'custom' &&
         looseCustomCount === 0 && (
           <p className="muted small">
-            Nothing saved yet. Select shapes on the canvas and use “Save as a shape”, or import a
-            sheet of icons from the Image tab.
+            Nothing saved yet. Select shapes on the hoop and use Shape tools ▸ Save as a shape, or
+            import a sheet of icons from Picture.
           </p>
         )}
 
@@ -357,10 +381,10 @@ export function ShapesPanel(): JSX.Element {
           </span>
           {pickedCustom.length > 0 && (
             <>
-              <button type="button" className="link" onClick={deletePicked}>
+              <button type="button" className="link" onClick={() => void deletePicked()}>
                 Delete {pickedCustom.length}
               </button>
-              <button type="button" className="link" onClick={movePicked}>
+              <button type="button" className="link" onClick={() => void movePicked()}>
                 Move to…
               </button>
             </>
@@ -428,50 +452,26 @@ export function ShapesPanel(): JSX.Element {
               </button>
               {!selecting && (
                 <span className="shape-card-tools">
-                  {isCustom(shape) ? (
-                    <>
-                      <button
-                        type="button"
-                        className="link"
-                        title="Rename this shape"
-                        onClick={() => {
-                          const next = window.prompt('Rename this shape', shape.name);
-                          if (next !== null) void renameCustom(shape.id, next);
-                        }}
-                      >
-                        Rename
-                      </button>
-                      <button
-                        type="button"
-                        className="link"
-                        title="Delete this shape from your library"
-                        onClick={() => {
-                          // Designs that already used it keep their own copy of
-                          // the geometry, so this only removes it from the
-                          // library.
-                          if (
-                            window.confirm(
-                              `Delete “${shape.name}” from your shapes?\n\n` +
-                                'Designs that already used it are not affected.',
-                            )
-                          ) {
-                            void removeCustom(shape.id);
-                          }
-                        }}
-                      >
-                        Delete
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="link"
-                      title="Hidden icons stay installed and can be brought back"
-                      onClick={() => void hide([shape.id])}
-                    >
-                      Hide
-                    </button>
-                  )}
+                  <MenuButton
+                    label={`More for ${shape.name}`}
+                    align="end"
+                    items={
+                      isCustom(shape)
+                        ? [
+                            { label: 'Rename…', onSelect: () => void renameShape(shape) },
+                            { label: 'Delete…', danger: true, onSelect: () => void deleteShape(shape) },
+                          ]
+                        : [
+                            {
+                              label: 'Hide',
+                              hint: 'Can be shown again',
+                              onSelect: () => void hide([shape.id]),
+                            },
+                          ]
+                    }
+                  >
+                    <UiIcon name="more" size={16} />
+                  </MenuButton>
                 </span>
               )}
             </div>
@@ -489,9 +489,13 @@ export function ShapesPanel(): JSX.Element {
       )}
 
       <p className="hint">
-        Multi-part icons arrive as a group with their colours already set — move it as one, or
-        press Ctrl+Shift+G to split it apart.
+        Click a shape, then click or drag on the hoop to place it. Multi-part icons arrive as a
+        group with their colours set — Ctrl+Shift+G splits one apart.
       </p>
+
+      <button type="button" className="wide" onClick={() => openShapes('install')}>
+        <UiIcon name="package" size={18} /> Install a shape or font collection…
+      </button>
     </div>
   );
 }

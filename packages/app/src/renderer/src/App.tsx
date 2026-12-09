@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import {
   createStitchLayer,
   deserializeDocument,
@@ -7,9 +7,8 @@ import {
   mmToUnits,
   serializeDocument,
   unitsToMm,
-  type FormatId,
 } from '@embroider-design/engine';
-import type { MenuCommand } from '../../shared/ipc-contract.js';
+import type { LoadedFile, MenuCommand } from '../../shared/ipc-contract.js';
 import { useDocumentStore, type ToolId } from './state/document-store.js';
 import { useCustomShapeStore } from './state/custom-shape-store.js';
 import { useFontStore } from './state/font-store.js';
@@ -20,26 +19,34 @@ import {
   saveSelectionAsShape,
 } from './state/shape-actions.js';
 import { useCompiledPattern } from './state/use-compiled-pattern.js';
+import { useUiStore, type DrawerId } from './state/ui-store.js';
 import { DesignCanvas } from './canvas/DesignCanvas.js';
 import { StitchPreview } from './canvas/StitchPreview.js';
 import { LayerPanel } from './panels/LayerPanel.js';
-import { PropertiesPanel } from './panels/PropertiesPanel.js';
+import { DesignSummary, PropertiesPanel } from './panels/PropertiesPanel.js';
 import { ShapesPanel } from './panels/ShapesPanel.js';
-import { ImageImportPanel, type ImageImportMode } from './panels/ImageImportPanel.js';
+import { ImageImportPanel } from './panels/ImageImportPanel.js';
 import { PackageImportPanel } from './panels/PackageImportPanel.js';
 import { HoopPanel } from './panels/HoopPanel.js';
-import { ExportPanel } from './panels/ExportPanel.js';
+import { TextDrawer } from './panels/TextPanel.js';
 import { UpdateBanner, updateStatusLabel, useUpdateState } from './components/UpdateBanner.js';
 import { BrandMark, UiIcon, type UiIconName } from './components/UiIcon.js';
-import { useUiStore } from './state/ui-store.js';
+import { DialogHost, askText } from './components/Dialog.js';
+import { ToastHost, toast } from './components/Toast.js';
+import { MenuButton } from './components/MenuButton.js';
+import { StartScreen } from './components/StartScreen.js';
+import { ShortcutsDialog } from './components/ShortcutsDialog.js';
+import { ExportDialog } from './components/ExportDialog.js';
+import { stitchCheckSummary } from './components/StitchCheck.js';
 
 /**
  * The application shell.
  *
- * One compile result feeds the canvas, the layer list, the preview and the
- * export panel, so every number the user sees comes from the same pass that
- * writes the file. The tabs on the right are a deliberate choice over floating
- * palettes: on a laptop screen the canvas is the scarce resource.
+ * Left: a rail of the things you can add or change, each opening one drawer.
+ * Middle: the hoop. Right: the inspector, which always describes what is
+ * selected — or, with nothing selected, the design as a whole and whether it
+ * is ready to sew. One compile result feeds all of it, so every number on
+ * screen comes from the same pass that writes the machine file.
  */
 
 const TOOLS: { id: ToolId; icon: UiIconName; title: string; key: string }[] = [
@@ -53,8 +60,21 @@ const TOOLS: { id: ToolId; icon: UiIconName; title: string; key: string }[] = [
   { id: 'text', icon: 'text', title: 'Text (T)', key: 't' },
 ];
 
-/** What Shape ▸ Hollow uses, matching the Combine panel's opening value. */
+const RAIL: { id: DrawerId; icon: UiIconName; label: string; title: string }[] = [
+  { id: 'picture', icon: 'image', label: 'Picture', title: 'Picture to stitches' },
+  { id: 'shapes', icon: 'shapes', label: 'Shapes', title: 'Shapes & icons' },
+  { id: 'text', icon: 'text', label: 'Text', title: 'Lettering' },
+  { id: 'layers', icon: 'layers', label: 'Layers', title: 'Layers & sewing order' },
+  { id: 'hoop', icon: 'hoop', label: 'Hoop', title: 'Hoop & fit' },
+];
+
+/** Drawers that add to the design, and so need the design view rather than stitches. */
+const ADDING: DrawerId[] = ['picture', 'shapes', 'text'];
+
+/** What Shape ▸ Hollow uses, matching the Shape tools section's opening value. */
 const MENU_HOLLOW_WALL_MM = 2;
+
+const IMAGE_EXTENSIONS = /\.(png|jpe?g|webp|bmp|gif|svg)$/i;
 
 /** Arrow-key nudge directions, in document space (Y grows downwards). */
 const NUDGE_KEYS: Record<string, { x: number; y: number } | undefined> = {
@@ -64,38 +84,35 @@ const NUDGE_KEYS: Record<string, { x: number; y: number } | undefined> = {
   ArrowDown: { x: 0, y: 1 },
 };
 
-type PanelTab = 'layers' | 'properties' | 'shapes' | 'image' | 'package' | 'hoop' | 'export';
-type WorkspaceTask = 'add' | 'edit' | 'preview' | 'export';
+/** Shows a shape-operation message, which is null when it simply worked. */
+function say(message: string | null): void {
+  if (message) toast(message);
+}
 
-const TASKS: { id: WorkspaceTask; label: string; icon: UiIconName }[] = [
-  { id: 'add', label: 'Add', icon: 'add' },
-  { id: 'edit', label: 'Edit', icon: 'edit' },
-  { id: 'preview', label: 'Preview', icon: 'preview' },
-  { id: 'export', label: 'Export', icon: 'export' },
-];
-
-const PANEL_LABELS: Record<PanelTab, string> = {
-  layers: 'Layers',
-  properties: 'Stitch settings',
-  shapes: 'Shapes & icons',
-  image: 'Import artwork',
-  package: 'Install a collection',
-  hoop: 'Hoop & fabric',
-  export: 'Export your design',
-};
+function fitToWindow(): void {
+  const host = window.document.querySelector('.canvas-host');
+  if (host) useDocumentStore.getState().fitToHoop(host.clientWidth, host.clientHeight);
+}
 
 export function App(): JSX.Element {
   const store = useDocumentStore;
   const documentName = useDocumentStore((state) => state.document.name);
+  const layerCount = useDocumentStore((state) => state.document.layers.length);
   const dirty = useDocumentStore((state) => state.dirty);
   const showPreview = useDocumentStore((state) => state.showPreview);
+  const showGrid = useDocumentStore((state) => state.showGrid);
   const tool = useDocumentStore((state) => state.tool);
-  const setTool = useDocumentStore((state) => state.setTool);
   const view = useDocumentStore((state) => state.view);
   const canUndo = useDocumentStore((state) => state.canUndo);
   const canRedo = useDocumentStore((state) => state.canRedo);
+  const hasSelection = useDocumentStore((state) => state.selectedLayerIds.length > 0);
+
   const theme = useUiStore((state) => state.theme);
-  const toggleTheme = useUiStore((state) => state.toggleTheme);
+  const drawer = useUiStore((state) => state.drawer);
+  const pictureMode = useUiStore((state) => state.pictureMode);
+  const shapesView = useUiStore((state) => state.shapesView);
+  const startOpen = useUiStore((state) => state.startOpen);
+  const ui = useUiStore;
 
   const scanFonts = useFontStore((state) => state.scan);
   const addFontFile = useFontStore((state) => state.addFontFile);
@@ -103,12 +120,7 @@ export function App(): JSX.Element {
 
   const compile = useCompiledPattern();
   const update = useUpdateState();
-  const [task, setTask] = useState<WorkspaceTask>('add');
-  const [tab, setTab] = useState<PanelTab>('shapes');
-  const [status, setStatus] = useState<string | null>(null);
-  // Owned here rather than inside the panel, so the two menu items can each
-  // open the Image tab in the mode they name.
-  const [imageMode, setImageMode] = useState<ImageImportMode>('design');
+  const [dragging, setDragging] = useState(false);
 
   // Menu commands arrive asynchronously, so the handler is kept in a ref and
   // the IPC subscription is made once. Re-subscribing on every render would
@@ -116,41 +128,37 @@ export function App(): JSX.Element {
   const commandRef = useRef<(command: MenuCommand) => void>(() => undefined);
 
   useEffect(() => {
-    window.document.documentElement.dataset.theme = theme;
-  }, [theme]);
-
-  const chooseTask = (next: WorkspaceTask): void => {
-    const state = store.getState();
-    setTask(next);
-    if (next === 'preview') {
-      if (!state.showPreview) state.togglePreview();
-      return;
-    }
-    if (state.showPreview) state.togglePreview();
-    if (next === 'add' && !['shapes', 'image', 'package'].includes(tab)) setTab('shapes');
-    if (next === 'edit' && !['layers', 'properties', 'hoop'].includes(tab)) setTab('layers');
-    if (next === 'export') setTab('export');
-  };
-
-  const openPanel = (next: PanelTab): void => {
-    setTab(next);
-    if (['shapes', 'image', 'package'].includes(next)) setTask('add');
-    else if (['layers', 'properties', 'hoop'].includes(next)) setTask('edit');
-    else setTask('export');
-    const state = store.getState();
-    if (state.showPreview) state.togglePreview();
-  };
-
-  useEffect(() => {
     void scanFonts();
-    // Loaded at startup rather than when the Shapes tab is first opened, so a
-    // saved shape can be placed straight from a search without a pause.
+    // Loaded at startup rather than when the Shapes drawer is first opened, so
+    // a saved shape can be placed straight from a search without a pause.
     void loadCustomShapes();
   }, [scanFonts, loadCustomShapes]);
 
   useEffect(() => {
     window.embroider.setDocumentEdited(dirty, documentName || 'Untitled');
   }, [dirty, documentName]);
+
+  // Open on the whole hoop, whatever size the window came up at.
+  useEffect(() => {
+    requestAnimationFrame(fitToWindow);
+  }, []);
+
+  // The start screen gets out of the way as soon as there is something to see.
+  useEffect(() => {
+    if (layerCount > 0) ui.getState().setStartOpen(false);
+  }, [layerCount, ui]);
+
+  const setPreview = useCallback(
+    (on: boolean): void => {
+      if (store.getState().showPreview !== on) store.getState().togglePreview();
+    },
+    [store],
+  );
+
+  const toggleDrawer = (id: DrawerId): void => {
+    if (ADDING.includes(id)) setPreview(false);
+    ui.getState().toggleDrawer(id);
+  };
 
   const saveProject = useCallback(
     async (forcePrompt = false): Promise<boolean> => {
@@ -164,7 +172,7 @@ export function App(): JSX.Element {
       );
       if (!saved) return false;
       store.getState().markSaved(saved.path);
-      setStatus(`Saved to ${saved.path}`);
+      toast(`Saved to ${saved.path}`, 'success');
       return true;
     },
     [store],
@@ -180,64 +188,114 @@ export function App(): JSX.Element {
     return saveProject();
   }, [store, saveProject]);
 
+  const loadProjectText = useCallback(
+    (text: string, path: string | null, name: string): void => {
+      try {
+        store.getState().replaceDocument(deserializeDocument(text), path);
+        ui.getState().setStartOpen(false);
+        toast(`Opened ${name}`, 'success');
+        // Let the canvas lay out first; a design opened in a different hoop
+        // would otherwise sit off-screen.
+        requestAnimationFrame(fitToWindow);
+      } catch (error) {
+        toast(error instanceof Error ? error.message : 'That design could not be opened', 'warn');
+      }
+    },
+    [store, ui],
+  );
+
   const openProject = useCallback(async (): Promise<void> => {
     if (!(await confirmDiscard())) return;
     const file = await window.embroider.openProject();
-    if (!file) return;
-    try {
-      store.getState().replaceDocument(deserializeDocument(file.text), file.path);
-      setStatus(`Opened ${file.name}`);
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'That project could not be opened');
-    }
-  }, [confirmDiscard, store]);
+    if (file) loadProjectText(file.text, file.path, file.name);
+  }, [confirmDiscard, loadProjectText]);
+
+  const importEmbroidery = useCallback(
+    (file: Pick<LoadedFile, 'name' | 'data'>): void => {
+      try {
+        const format = formatForExtension(file.name);
+        const pattern = readPattern(file.data, format?.id);
+        if (pattern.stitches.length === 0) {
+          toast(`${file.name} contains no stitches`, 'warn');
+          return;
+        }
+        // Machine files sit around the origin; move it into the hoop so it is
+        // visible instead of a quarter off the top-left corner.
+        const state = store.getState();
+        const layer = createStitchLayer(pattern.stitches, pattern.threads, {
+          sourceFormat: format?.id,
+          sourceName: file.name,
+          name: file.name,
+          index: state.document.layers.length,
+        });
+        state.addLayer(layer);
+        const bounds = pattern.getBounds();
+        state.updateLayer(layer.id, (current) => ({
+          ...current,
+          transform: {
+            ...current.transform,
+            e: current.transform.e - bounds.minX + 100,
+            f: current.transform.f - bounds.minY + 100,
+          },
+        }));
+        toast(
+          `Added ${pattern.stitches.length.toLocaleString()} stitches from ${file.name}` +
+            ` (${unitsToMm(bounds.maxX - bounds.minX).toFixed(0)} × ` +
+            `${unitsToMm(bounds.maxY - bounds.minY).toFixed(0)} mm)`,
+          'success',
+        );
+      } catch (error) {
+        toast(error instanceof Error ? error.message : 'That file could not be read', 'warn');
+      }
+    },
+    [store],
+  );
 
   const openEmbroideryFile = useCallback(async (): Promise<void> => {
     const file = await window.embroider.openEmbroidery();
+    if (file) importEmbroidery(file);
+  }, [importEmbroidery]);
+
+  const newDesign = useCallback(async (): Promise<void> => {
+    if (!(await confirmDiscard())) return;
+    store.getState().newDocument();
+    ui.getState().openDrawer(null);
+    ui.getState().setStartOpen(true);
+    setPreview(false);
+    requestAnimationFrame(fitToWindow);
+  }, [confirmDiscard, store, ui, setPreview]);
+
+  /** Files dropped anywhere on the window go where they belong. */
+  const onDrop = async (event: DragEvent<HTMLDivElement>): Promise<void> => {
+    event.preventDefault();
+    setDragging(false);
+    const file = event.dataTransfer.files[0];
     if (!file) return;
-    try {
-      const format = formatForExtension(file.name);
-      const pattern = readPattern(file.data, format?.id as FormatId | undefined);
-      if (pattern.stitches.length === 0) {
-        setStatus(`${file.name} contains no stitches`);
-        return;
-      }
-      // Machine files sit around the origin; move it into the hoop so it is
-      // visible instead of a quarter off the top-left corner.
-      const state = store.getState();
-      const layer = createStitchLayer(pattern.stitches, pattern.threads, {
-        sourceFormat: format?.id,
-        sourceName: file.name,
-        name: file.name,
-        index: state.document.layers.length,
+    const name = file.name;
+    if (/\.embd$/i.test(name)) {
+      if (!(await confirmDiscard())) return;
+      loadProjectText(await file.text(), window.embroider.pathForFile(file) || null, name);
+    } else if (IMAGE_EXTENSIONS.test(name)) {
+      setPreview(false);
+      ui.getState().openPicture('design', {
+        name,
+        data: new Uint8Array(await file.arrayBuffer()),
       });
-      state.addLayer(layer);
-      const bounds = pattern.getBounds();
-      state.updateLayer(layer.id, (current) => ({
-        ...current,
-        transform: {
-          ...current.transform,
-          e: current.transform.e - bounds.minX + 100,
-          f: current.transform.f - bounds.minY + 100,
-        },
-      }));
-      setStatus(
-        `Imported ${pattern.stitches.length.toLocaleString()} stitches from ${file.name}` +
-          ` (${unitsToMm(bounds.maxX - bounds.minX).toFixed(0)} x ` +
-          `${unitsToMm(bounds.maxY - bounds.minY).toFixed(0)} mm)`,
+    } else if (formatForExtension(name)) {
+      importEmbroidery({ name, data: new Uint8Array(await file.arrayBuffer()) });
+    } else {
+      toast(
+        `${name} is not a file this app opens. Try a picture, an .embd design or a machine file.`,
+        'warn',
       );
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'That file could not be read');
     }
-  }, [store]);
+  };
 
   commandRef.current = (command: MenuCommand): void => {
     const state = store.getState();
     switch (command) {
       case 'new':
-        void confirmDiscard().then((ok) => {
-          if (ok) store.getState().newDocument();
-        });
+        void newDesign();
         return;
       case 'open':
         void openProject();
@@ -255,12 +313,12 @@ export function App(): JSX.Element {
         state.redo();
         return;
       case 'import-image':
-        setImageMode('design');
-        openPanel('image');
+        setPreview(false);
+        ui.getState().openPicture('design');
         return;
       case 'import-icon-sheet':
-        setImageMode('sheet');
-        openPanel('image');
+        setPreview(false);
+        ui.getState().openPicture('sheet');
         return;
       case 'import-embroidery':
         void openEmbroideryFile();
@@ -269,10 +327,10 @@ export function App(): JSX.Element {
         void addFontFile();
         return;
       case 'install-package':
-        openPanel('package');
+        ui.getState().openShapes('install');
         return;
       case 'export':
-        chooseTask('export');
+        ui.getState().setExportOpen(true);
         return;
       case 'zoom-in':
         state.zoomBy(1.25);
@@ -280,15 +338,11 @@ export function App(): JSX.Element {
       case 'zoom-out':
         state.zoomBy(1 / 1.25);
         return;
-      case 'zoom-fit': {
-        const host = window.document.querySelector('.canvas-host');
-        if (host) state.fitToHoop(host.clientWidth, host.clientHeight);
+      case 'zoom-fit':
+        fitToWindow();
         return;
-      }
       case 'toggle-preview':
         state.togglePreview();
-        setTask(state.showPreview ? 'edit' : 'preview');
-        if (state.showPreview) setTab('layers');
         return;
       case 'delete-layer':
         state.removeSelection();
@@ -309,50 +363,45 @@ export function App(): JSX.Element {
         state.ungroupSelection();
         return;
       case 'shapes':
-        openPanel('shapes');
+        setPreview(false);
+        ui.getState().openShapes('library');
         return;
       case 'combine-union':
-        setStatus(applyCombine('union'));
+        say(applyCombine('union'));
         return;
       case 'combine-subtract':
-        setStatus(applyCombine('difference'));
+        say(applyCombine('difference'));
         return;
       case 'combine-intersect':
-        setStatus(applyCombine('intersection'));
+        say(applyCombine('intersection'));
         return;
       case 'combine-exclude':
-        setStatus(applyCombine('xor'));
+        say(applyCombine('xor'));
         return;
       case 'hollow': {
-        // The menu has no slider, so it uses the same 2 mm the panel opens on
-        // and points at the panel for anything else.
+        // The menu has no slider, so it uses the same 2 mm the inspector opens
+        // on and points there for anything else.
         const message = applyHollow(mmToUnits(MENU_HOLLOW_WALL_MM));
-        setStatus(
+        toast(
           message ??
-            `Hollowed with a ${MENU_HOLLOW_WALL_MM} mm wall — change it under Settings.`,
+            `Hollowed with a ${MENU_HOLLOW_WALL_MM} mm wall — change it under Shape tools.`,
         );
         return;
       }
       case 'outline-text':
-        setStatus(applyOutline());
+        say(applyOutline());
         return;
-      case 'save-custom-shape': {
-        const name = window.prompt('Save the selection as a shape. Name it:', '');
-        if (name === null) return;
-        void saveSelectionAsShape(name).then(setStatus);
-        return;
-      }
-      case 'check-for-updates':
-        void window.embroider.checkForUpdates().then((result) => {
-          setStatus(updateStatusLabel(result) ?? 'You are on the latest version.');
+      case 'save-custom-shape':
+        void askText({
+          title: 'Save as a shape',
+          message: 'The selection is kept in your shape library, ready to use in any design.',
+          confirm: 'Save shape',
+        }).then((name) => {
+          if (name !== null) void saveSelectionAsShape(name).then((message) => toast(message));
         });
         return;
-      case 'about':
-        void window.embroider.getVersion().then((version) => {
-          setStatus(
-            `Embroider Design ${version} — free embroidery CAD. Always test-stitch before you trust a design.`,
-          );
-        });
+      case 'shortcuts':
+        ui.getState().setShortcutsOpen(true);
         return;
     }
   };
@@ -370,11 +419,12 @@ export function App(): JSX.Element {
     };
   }, [confirmDiscard]);
 
-  // Editing shortcuts, but never while typing into a field.
+  // Editing shortcuts, but never while typing into a field or with a dialog open.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null;
       if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      if (window.document.querySelector('dialog[open]')) return;
       const state = store.getState();
       const control = event.ctrlKey || event.metaKey;
 
@@ -408,6 +458,10 @@ export function App(): JSX.Element {
       }
       if (event.altKey) return;
 
+      if (event.key === '?') {
+        ui.getState().setShortcutsOpen(true);
+        return;
+      }
       if (event.key === 'Escape') {
         state.setTool('select');
         state.setPendingShape(null);
@@ -433,166 +487,296 @@ export function App(): JSX.Element {
         return;
       }
 
+      if (state.showPreview) return;
       const match = TOOLS.find((entry) => entry.key === event.key.toLowerCase());
       if (match) state.setTool(match.id);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [store]);
+  }, [store, ui]);
 
   const result = compile.result;
-  const contextualTabs: { id: PanelTab; label: string; icon: UiIconName }[] =
-    task === 'add'
-      ? [
-          { id: 'shapes', label: 'Shapes', icon: 'shapes' },
-          { id: 'image', label: 'Artwork', icon: 'image' },
-          { id: 'package', label: 'Install', icon: 'package' },
-        ]
-      : task === 'edit'
-        ? [
-            { id: 'layers', label: 'Layers', icon: 'layers' },
-            { id: 'properties', label: 'Settings', icon: 'settings' },
-            { id: 'hoop', label: 'Hoop', icon: 'hoop' },
-          ]
-        : [];
+  const check = stitchCheckSummary(result);
+  const railEntry = RAIL.find((entry) => entry.id === drawer) ?? null;
+  const updateLabel = updateStatusLabel(update);
 
   return (
-    <div className="app">
-      <header className="toolbar">
-        <div className="brand" title="Embroider Design">
-          <BrandMark />
-          <span>Embroider <strong>Design</strong></span>
+    <div
+      className="app"
+      onDragOver={(event) => {
+        event.preventDefault();
+        if (!dragging) setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.relatedTarget) setDragging(false);
+      }}
+      onDrop={(event) => void onDrop(event)}
+    >
+      <header className="topbar">
+        <div className="brand">
+          <BrandMark size={28} />
+          <span>Embroider Design</span>
         </div>
 
-        <div className="tool-divider" />
-        <div className="tool-group" aria-label="Drawing tools">
-          {TOOLS.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              className={tool === entry.id ? 'tool-button tool-active' : 'tool-button'}
-              title={entry.title}
-              onClick={() => {
-                setTool(entry.id);
-                if (showPreview) store.getState().togglePreview();
-                setTask(entry.id === 'select' ? 'edit' : 'add');
-                if (entry.id === 'select') setTab('layers');
-              }}
-              disabled={showPreview}
-            >
-              <UiIcon name={entry.icon} />
-            </button>
-          ))}
-        </div>
+        <MenuButton
+          label="File"
+          className="topbar-button"
+          items={[
+            { label: 'New design', hint: 'Ctrl+N', onSelect: () => void newDesign() },
+            { label: 'Open design…', hint: 'Ctrl+O', onSelect: () => void openProject() },
+            { label: 'Save', hint: 'Ctrl+S', onSelect: () => void saveProject() },
+            { label: 'Save as…', hint: 'Ctrl+Shift+S', onSelect: () => void saveProject(true) },
+            'separator',
+            { label: 'Picture to stitches…', hint: 'Ctrl+I', onSelect: () => commandRef.current('import-image') },
+            { label: 'Open a machine file…', onSelect: () => void openEmbroideryFile() },
+            { label: 'Add a font file…', onSelect: () => void addFontFile() },
+            'separator',
+            { label: 'Export for your machine…', hint: 'Ctrl+E', onSelect: () => ui.getState().setExportOpen(true) },
+          ]}
+        >
+          <UiIcon name="menu" size={18} /> File
+        </MenuButton>
 
-        <div className="tool-divider" />
-        <div className="tool-group" aria-label="History">
-          <button type="button" className="tool-button" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => store.getState().undo()}>
+        <div className="topbar-group">
+          <button
+            type="button"
+            className="icon-button"
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+            disabled={!canUndo}
+            onClick={() => store.getState().undo()}
+          >
             <UiIcon name="undo" />
           </button>
-          <button type="button" className="tool-button" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={() => store.getState().redo()}>
+          <button
+            type="button"
+            className="icon-button"
+            title="Redo (Ctrl+Shift+Z)"
+            aria-label="Redo"
+            disabled={!canRedo}
+            onClick={() => store.getState().redo()}
+          >
             <UiIcon name="redo" />
           </button>
         </div>
 
-        <div className="document-title grow">
+        <div className="document-title">
           <input
             className="document-name"
             value={documentName}
             onChange={(event) => store.getState().setName(event.target.value)}
             aria-label="Design name"
+            spellCheck={false}
           />
           {dirty && <span className="dirty-dot" title="Unsaved changes" />}
         </div>
 
-        <div className="tool-group">
-          <button type="button" className="tool-button" title={`Use ${theme === 'light' ? 'dark' : 'light'} theme`} onClick={toggleTheme}>
+        <div className="view-switch" role="tablist" aria-label="View">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!showPreview}
+            className={showPreview ? 'segment' : 'segment segment-active'}
+            onClick={() => setPreview(false)}
+          >
+            <UiIcon name="edit" size={18} /> Design
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={showPreview}
+            className={showPreview ? 'segment segment-active' : 'segment'}
+            onClick={() => setPreview(true)}
+            title="See every stitch the machine will sew (Ctrl+P)"
+          >
+            <UiIcon name="stitches" size={18} /> Stitches
+          </button>
+        </div>
+
+        <div className="topbar-group topbar-end">
+          <button
+            type="button"
+            className="icon-button"
+            title="Keyboard shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+            onClick={() => ui.getState().setShortcutsOpen(true)}
+          >
+            <UiIcon name="help" />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            title={`Use the ${theme === 'light' ? 'dark' : 'light'} theme`}
+            aria-label="Switch theme"
+            onClick={() => ui.getState().toggleTheme()}
+          >
             <UiIcon name={theme === 'light' ? 'moon' : 'sun'} />
           </button>
-          <button type="button" className="save-button" onClick={() => void saveProject()}>
-            <UiIcon name="save" /> Save
+          <button type="button" className="topbar-button" onClick={() => void saveProject()}>
+            <UiIcon name="save" size={18} /> Save
           </button>
-          <button type="button" className="primary" onClick={() => chooseTask('export')}>
-            Export
+          <button
+            type="button"
+            className="primary"
+            onClick={() => ui.getState().setExportOpen(true)}
+            disabled={!result || result.totalStitches === 0}
+          >
+            <UiIcon name="export" size={18} /> Export
           </button>
         </div>
       </header>
 
       <UpdateBanner state={update} />
 
-      <main className="workspace">
-        <nav className="task-rail" aria-label="Design workflow">
-          {TASKS.map((entry, index) => (
+      <main className={drawer ? 'workspace workspace-drawer' : 'workspace'}>
+        <nav className="rail" aria-label="Add and arrange">
+          <button
+            type="button"
+            className={startOpen ? 'rail-button rail-active' : 'rail-button'}
+            onClick={() => {
+              ui.getState().openDrawer(null);
+              setPreview(false);
+              ui.getState().setStartOpen(!startOpen);
+            }}
+          >
+            <UiIcon name="home" size={22} />
+            <span>Start</span>
+          </button>
+          {RAIL.map((entry) => (
             <button
               key={entry.id}
               type="button"
-              className={task === entry.id ? 'task-button task-active' : 'task-button'}
-              onClick={() => chooseTask(entry.id)}
+              className={drawer === entry.id ? 'rail-button rail-active' : 'rail-button'}
+              aria-pressed={drawer === entry.id}
+              title={entry.title}
+              onClick={() => toggleDrawer(entry.id)}
             >
-              <span className="task-step">{index + 1}</span>
-              <UiIcon name={entry.icon} />
+              <UiIcon name={entry.icon} size={22} />
               <span>{entry.label}</span>
             </button>
           ))}
-          <div className="task-zoom">
-            <button type="button" onClick={() => store.getState().zoomBy(1.25)} title="Zoom in">+</button>
-            <span>{Math.round((view.zoom / 0.37795) * 100)}%</span>
-            <button type="button" onClick={() => store.getState().zoomBy(1 / 1.25)} title="Zoom out">−</button>
-            <button
-              type="button"
-              onClick={() => {
-                const host = window.document.querySelector('.canvas-host');
-                if (host) store.getState().fitToHoop(host.clientWidth, host.clientHeight);
-              }}
-            >
-              Fit
-            </button>
-          </div>
         </nav>
-        <div className="stage">
-          {showPreview ? <StitchPreview compiled={result} /> : <DesignCanvas />}
-        </div>
 
-        <aside className="side-panel">
-          <div className="panel-heading">
-            <span className="eyebrow">{task === 'preview' ? 'Step 3 of 4' : task === 'export' ? 'Step 4 of 4' : task === 'edit' ? 'Step 2 of 4' : 'Step 1 of 4'}</span>
-            <h2>{task === 'preview' ? 'Preview your stitches' : PANEL_LABELS[tab]}</h2>
-          </div>
-          {contextualTabs.length > 0 && <nav className="tab-bar">
-            {contextualTabs.map((entry) => (
+        {railEntry && (
+          <aside className="drawer" aria-label={railEntry.title}>
+            <header className="drawer-header">
+              <h2>{railEntry.title}</h2>
               <button
-                key={entry.id}
                 type="button"
-                className={tab === entry.id ? 'tab tab-active' : 'tab'}
-                onClick={() => setTab(entry.id)}
+                className="icon-button"
+                aria-label="Close"
+                onClick={() => ui.getState().openDrawer(null)}
               >
-                <UiIcon name={entry.icon} />
-                <span>{entry.label}</span>
+                <UiIcon name="close" />
               </button>
-            ))}
-          </nav>}
-          <div className="panel-scroll">
-            {task === 'preview' && (
-              <div className="preview-guide">
-                <div className="preview-score">
-                  <UiIcon name="preview" />
-                  <strong>{result ? `${result.totalStitches.toLocaleString()} stitches` : 'Add artwork to begin'}</strong>
-                  <span>{result ? `${result.colorBlocks} thread colours · about ${Math.round(result.estimatedMinutes)} minutes` : 'Your stitch simulation will appear here.'}</span>
-                </div>
-                <p className="muted small">Use the playback controls below the hoop to inspect sewing order, jumps, and each colour block before exporting.</p>
-                {result && !result.hoopFit.fits && <p className="warn small">{result.hoopFit.message}</p>}
-                <button type="button" className="primary" disabled={!result} onClick={() => chooseTask('export')}>Looks good — export</button>
-              </div>
-            )}
-            {task === 'edit' && tab === 'layers' && <LayerPanel compiled={result} />}
-            {task === 'edit' && tab === 'properties' && <PropertiesPanel compiled={result} />}
-            {task === 'add' && tab === 'shapes' && <ShapesPanel />}
-            {task === 'add' && tab === 'image' && (
-              <ImageImportPanel mode={imageMode} onModeChange={setImageMode} />
-            )}
-            {task === 'add' && tab === 'package' && <PackageImportPanel />}
-            {task === 'edit' && tab === 'hoop' && <HoopPanel compiled={result} />}
-            {task === 'export' && <ExportPanel compiled={result} />}
+            </header>
+            <div className="drawer-scroll">
+              {drawer === 'picture' && <ImageImportPanel mode={pictureMode} />}
+              {drawer === 'shapes' &&
+                (shapesView === 'install' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="link-button back-link"
+                      onClick={() => ui.getState().openShapes('library')}
+                    >
+                      <UiIcon name="chevron" size={16} style={{ transform: 'scaleX(-1)' }} /> Back
+                      to shapes
+                    </button>
+                    <PackageImportPanel />
+                  </>
+                ) : (
+                  <ShapesPanel />
+                ))}
+              {drawer === 'text' && <TextDrawer />}
+              {drawer === 'layers' && <LayerPanel compiled={result} />}
+              {drawer === 'hoop' && <HoopPanel compiled={result} />}
+            </div>
+          </aside>
+        )}
+
+        <section className="stage">
+          {showPreview ? <StitchPreview compiled={result} /> : <DesignCanvas />}
+
+          {!showPreview && (
+            <div className="floating-toolbar" role="toolbar" aria-label="Drawing tools">
+              {TOOLS.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={tool === entry.id ? 'icon-button tool-active' : 'icon-button'}
+                  title={entry.title}
+                  aria-label={entry.title}
+                  aria-pressed={tool === entry.id}
+                  onClick={() => store.getState().setTool(entry.id)}
+                >
+                  <UiIcon name={entry.icon} />
+                </button>
+              ))}
+              <span className="toolbar-divider" />
+              <button
+                type="button"
+                className="icon-button"
+                title="Zoom out (Ctrl+−)"
+                aria-label="Zoom out"
+                onClick={() => store.getState().zoomBy(1 / 1.25)}
+              >
+                <UiIcon name="zoom-out" />
+              </button>
+              <span className="zoom-readout">{Math.round((view.zoom / 0.37795) * 100)}%</span>
+              <button
+                type="button"
+                className="icon-button"
+                title="Zoom in (Ctrl++)"
+                aria-label="Zoom in"
+                onClick={() => store.getState().zoomBy(1.25)}
+              >
+                <UiIcon name="zoom-in" />
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                title="Fit the hoop in the window (Ctrl+0)"
+                aria-label="Fit to window"
+                onClick={fitToWindow}
+              >
+                <UiIcon name="fit" />
+              </button>
+              <button
+                type="button"
+                className={showGrid ? 'icon-button tool-active' : 'icon-button'}
+                title="Grid: 10 mm squares"
+                aria-label="Show grid"
+                aria-pressed={showGrid}
+                onClick={() => store.getState().toggleGrid()}
+              >
+                <UiIcon name="grid" />
+              </button>
+            </div>
+          )}
+
+          {startOpen && !drawer && !showPreview && (
+            <StartScreen
+              onOpenDesign={() => void openProject()}
+              onOpenMachineFile={() => void openEmbroideryFile()}
+            />
+          )}
+
+          {dragging && (
+            <div className="drop-overlay">
+              <UiIcon name="upload" size={40} />
+              <strong>Drop to open</strong>
+              <span>A picture, an .embd design or a machine file</span>
+            </div>
+          )}
+        </section>
+
+        <aside className="inspector" aria-label="Inspector">
+          <header className="drawer-header">
+            <h2>{hasSelection ? 'Selection' : 'Your design'}</h2>
+          </header>
+          <div className="drawer-scroll">
+            {hasSelection ? <PropertiesPanel compiled={result} /> : <DesignSummary compiled={result} />}
           </div>
         </aside>
       </main>
@@ -600,36 +784,38 @@ export function App(): JSX.Element {
       <footer className="status-bar">
         <span>
           {compile.compiling
-            ? 'Generating stitches…'
+            ? 'Working out the stitches…'
             : compile.error
               ? compile.error
-              : result
+              : result && result.totalStitches > 0
                 ? `${result.totalStitches.toLocaleString()} stitches · ${result.colorBlocks} colour${
                     result.colorBlocks === 1 ? '' : 's'
-                  } · ${Math.round(result.estimatedMinutes)} min`
-                : 'Ready'}
+                  } · about ${Math.max(1, Math.round(result.estimatedMinutes))} min to sew`
+                : 'Empty hoop'}
         </span>
-        {result && !result.hoopFit.fits && <span className="warn">{result.hoopFit.message}</span>}
-        {result && result.warnings.length > 0 && result.hoopFit.fits && (
-          <span className="warn" title={result.warnings.join('\n')}>
-            {result.warnings.length} warning{result.warnings.length === 1 ? '' : 's'}
-          </span>
-        )}
         <span className="grow" />
-        {updateStatusLabel(update) && (
-          <span className={update.status === 'error' ? 'warn' : 'muted'}>
-            {updateStatusLabel(update)}
-          </span>
+        {updateLabel && (
+          <span className={update.status === 'error' ? 'warn' : 'muted'}>{updateLabel}</span>
         )}
-        {status && (
-          <span className="status-message" onClick={() => setStatus(null)} role="presentation">
-            {status}
-          </span>
-        )}
-        {!compile.compiling && result && (
-          <span className="muted">{compile.durationMs.toFixed(0)} ms</span>
+        {result && result.totalStitches > 0 && (
+          <button
+            type="button"
+            className={check.ready ? 'status-chip status-ok' : 'status-chip status-warn'}
+            title="Show the stitch check"
+            onClick={() => {
+              store.getState().clearSelection();
+            }}
+          >
+            <UiIcon name={check.ready ? 'check-circle' : 'warning'} size={16} />
+            {check.label}
+          </button>
         )}
       </footer>
+
+      <ExportDialog compiled={result} />
+      <ShortcutsDialog />
+      <DialogHost />
+      <ToastHost />
     </div>
   );
 }

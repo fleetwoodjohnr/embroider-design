@@ -80,8 +80,7 @@ export type MenuCommand =
   | 'hollow'
   | 'outline-text'
   | 'save-custom-shape'
-  | 'check-for-updates'
-  | 'about';
+  | 'shortcuts';
 
 export interface SaveRequest {
   /** Existing path to overwrite; `null` prompts for one. */
@@ -100,6 +99,8 @@ export interface EmbroiderApi {
   getVersion(): Promise<string>;
 
   openProject(): Promise<LoadedText | null>;
+  /** The path of a file dropped onto the window, or '' when it has none. */
+  pathForFile(file: File): string;
   saveProject(request: SaveRequest, text: string): Promise<LoadedText | null>;
 
   openImage(): Promise<LoadedFile | null>;

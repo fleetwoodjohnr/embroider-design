@@ -11,6 +11,7 @@ import {
   translation,
   unitsToMm,
   type AffineMatrix,
+  type StitchSettings,
   type CompileResult,
   type EmbroideryFont,
   type Layer,
@@ -30,6 +31,8 @@ import {
 } from '../components/controls.js';
 import { CombinePanel } from './CombinePanel.js';
 import { TextProperties } from './TextPanel.js';
+import { StitchCheck, stitchCheckSummary } from '../components/StitchCheck.js';
+import { UiIcon } from '../components/UiIcon.js';
 
 /**
  * Per-layer settings.
@@ -41,12 +44,59 @@ import { TextProperties } from './TextPanel.js';
  */
 
 const STITCH_TYPES: { value: StitchType; label: string }[] = [
-  { value: 'auto', label: 'Automatic (by width)' },
-  { value: 'satin', label: 'Satin column' },
-  { value: 'fill', label: 'Tatami fill' },
-  { value: 'running', label: 'Running stitch' },
-  { value: 'bean', label: 'Bean (triple) stitch' },
+  { value: 'auto', label: 'Automatic — chosen for the shape' },
+  { value: 'satin', label: 'Satin — smooth and shiny, for narrow parts' },
+  { value: 'fill', label: 'Fill — even rows, for large areas' },
+  { value: 'running', label: 'Outline — a single running line' },
+  { value: 'bean', label: 'Bold outline — a triple-sewn line' },
 ];
+
+/**
+ * Density in words. Each step scales both the fill-row and the satin spacing
+ * from the defaults, so "Light" on a sweatshirt and "Dense" on a thin cotton
+ * do what people expect without anyone reading millimetres.
+ */
+const DENSITIES: { label: string; title: string; factor: number }[] = [
+  { label: 'Light', title: 'Fewer stitches; softer, for thin or stretchy fabric', factor: 1.3 },
+  { label: 'Normal', title: 'The default for 40-weight thread on medium fabric', factor: 1 },
+  { label: 'Dense', title: 'More coverage, for thick or textured fabric', factor: 0.8 },
+];
+
+function DensityChips({
+  settings,
+  onChange,
+}: {
+  settings: StitchSettings;
+  onChange(values: { fillSpacing: number; satinDensity: number }): void;
+}): JSX.Element {
+  return (
+    <div className="field">
+      <span className="field-label">Density</span>
+      <div className="chip-row" role="radiogroup" aria-label="Density">
+        {DENSITIES.map((entry) => {
+          const fillSpacing = DEFAULT_STITCH_SETTINGS.fillSpacing * entry.factor;
+          const satinDensity = DEFAULT_STITCH_SETTINGS.satinDensity * entry.factor;
+          const active =
+            Math.abs(settings.fillSpacing - fillSpacing) < 0.05 &&
+            Math.abs(settings.satinDensity - satinDensity) < 0.05;
+          return (
+            <button
+              key={entry.label}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              className={active ? 'chip chip-active' : 'chip'}
+              title={entry.title}
+              onClick={() => onChange({ fillSpacing, satinDensity })}
+            >
+              {entry.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 const UNDERLAY_TYPES: { value: UnderlayType; label: string }[] = [
   { value: 'auto', label: 'Automatic' },
@@ -62,13 +112,12 @@ interface PropertiesPanelProps {
   compiled: CompileResult | null;
 }
 
-export function PropertiesPanel({ compiled }: PropertiesPanelProps): JSX.Element {
+export function PropertiesPanel({ compiled }: PropertiesPanelProps): JSX.Element | null {
   const selectedLayerId = useDocumentStore((state) => state.selectedLayerId);
   const layers = useDocumentStore((state) => state.document.layers);
   const documentSettings = useDocumentStore((state) => state.document.settings);
   const updateLayer = useDocumentStore((state) => state.updateLayer);
   const updateLayerSettings = useDocumentStore((state) => state.updateLayerSettings);
-  const setDocumentSettings = useDocumentStore((state) => state.setDocumentSettings);
   const selectedLayerIds = useDocumentStore((state) => state.selectedLayerIds);
   const captureSelectionTransforms = useDocumentStore((state) => state.captureSelectionTransforms);
   const applyToSelection = useDocumentStore((state) => state.applyToSelection);
@@ -108,64 +157,8 @@ export function PropertiesPanel({ compiled }: PropertiesPanelProps): JSX.Element
    */
   const frame = useMemo(() => frameForLayers(selection, fontFor), [selection, fontFor]);
 
-  if (!layer) {
-    const defaults = resolveStitchSettings(documentSettings);
-    return (
-      <>
-        <PanelSection title="Design defaults">
-          <p className="muted small">
-            Applied to every layer that has not been changed itself. Select a layer to override
-            these for that layer alone.
-          </p>
-          <SliderField
-            label="Fill density"
-            hint="Distance between fill rows"
-            value={unitsToMm(defaults.fillSpacing)}
-            min={0.2}
-            max={1.5}
-            step={0.05}
-            format={(v) => `${v.toFixed(2)} mm`}
-            onChange={(value) => setDocumentSettings({ fillSpacing: mmToUnits(value) })}
-          />
-          <SliderField
-            label="Satin density"
-            hint="Spacing along one rail"
-            value={unitsToMm(defaults.satinDensity)}
-            min={0.2}
-            max={1}
-            step={0.05}
-            format={(v) => `${v.toFixed(2)} mm`}
-            onChange={(value) => setDocumentSettings({ satinDensity: mmToUnits(value) })}
-          />
-          <SliderField
-            label="Fill angle"
-            value={defaults.fillAngle}
-            min={0}
-            max={179}
-            step={1}
-            format={(v) => `${v}°`}
-            onChange={(value) => setDocumentSettings({ fillAngle: value })}
-          />
-          <SliderField
-            label="Pull compensation"
-            hint="Widens shapes to offset thread tension"
-            value={unitsToMm(defaults.pullCompensation)}
-            min={0}
-            max={1}
-            step={0.05}
-            format={(v) => `${v.toFixed(2)} mm`}
-            onChange={(value) => setDocumentSettings({ pullCompensation: mmToUnits(value) })}
-          />
-          <SelectField
-            label="Underlay"
-            value={defaults.underlay.type}
-            options={UNDERLAY_TYPES}
-            onChange={(value) => setDocumentSettings({ underlay: { type: value } })}
-          />
-        </PanelSection>
-      </>
-    );
-  }
+  // The inspector shows `DesignSummary` instead when nothing is selected.
+  if (!layer) return null;
 
   const settings = resolveStitchSettings({
     ...documentSettings,
@@ -218,8 +211,6 @@ export function PropertiesPanel({ compiled }: PropertiesPanelProps): JSX.Element
 
   return (
     <>
-      <CombinePanel />
-
       <PanelSection title={layer.name}>
         <ColorField
           label="Thread colour"
@@ -227,13 +218,19 @@ export function PropertiesPanel({ compiled }: PropertiesPanelProps): JSX.Element
           onChange={(thread) => updateLayer(layer.id, { thread })}
         />
         {layer.kind !== 'stitch' && (
-          <SelectField
-            label="Stitch type"
-            hint={result?.reasons[0]}
-            value={layer.stitchType}
-            options={STITCH_TYPES}
-            onChange={(stitchType) => updateLayer(layer.id, { stitchType })}
-          />
+          <>
+            <SelectField
+              label="Stitch"
+              hint={result?.reasons[0]}
+              value={layer.stitchType}
+              options={STITCH_TYPES}
+              onChange={(stitchType) => updateLayer(layer.id, { stitchType })}
+            />
+            <DensityChips
+              settings={settings}
+              onChange={(values) => updateLayerSettings(layer.id, values)}
+            />
+          </>
         )}
         {result && !result.skipped && (
           <p className="muted small">
@@ -241,7 +238,7 @@ export function PropertiesPanel({ compiled }: PropertiesPanelProps): JSX.Element
             {layerBounds && (
               <>
                 {' · '}
-                {unitsToMm(layerBounds.maxX - layerBounds.minX).toFixed(1)} x{' '}
+                {unitsToMm(layerBounds.maxX - layerBounds.minX).toFixed(1)} ×{' '}
                 {unitsToMm(layerBounds.maxY - layerBounds.minY).toFixed(1)} mm
               </>
             )}
@@ -254,41 +251,16 @@ export function PropertiesPanel({ compiled }: PropertiesPanelProps): JSX.Element
         ))}
       </PanelSection>
 
-      {layer.kind === 'text' && <TextProperties layer={layer} />}
+      {layer.kind === 'text' && <TextProperties key={layer.id} layer={layer} />}
 
-      <PanelSection title="Position">
-        <div className="nudge-grid">
-          <button type="button" onClick={() => nudge(0, -mmToUnits(1))}>
-            ↑
-          </button>
-          <button type="button" onClick={() => nudge(-mmToUnits(1), 0)}>
-            ←
-          </button>
-          <button type="button" onClick={() => nudge(mmToUnits(1), 0)}>
-            →
-          </button>
-          <button type="button" onClick={() => nudge(0, mmToUnits(1))}>
-            ↓
-          </button>
-        </div>
-        <div className="button-row">
-          <button type="button" onClick={() => rotate(-15)}>
-            Rotate -15°
-          </button>
-          <button type="button" onClick={() => rotate(15)}>
-            Rotate +15°
-          </button>
-          <button type="button" onClick={() => rotate(90)}>
-            Rotate 90°
-          </button>
-        </div>
+      <PanelSection title="Size and position" collapsible>
         {/*
           Measured on the selection frame, which is what `resizeTo` writes
           through — so typing back the number already shown is exactly a no-op,
           at any rotation and for any number of selected layers.
         */}
         {frame && (
-          <>
+          <div className="field-pair">
             <NumberField
               label="Width"
               unit="mm"
@@ -307,7 +279,7 @@ export function PropertiesPanel({ compiled }: PropertiesPanelProps): JSX.Element
               value={unitsToMm(frame.bounds.maxY - frame.bounds.minY)}
               onChange={(mm) => resizeTo('y', mm)}
             />
-          </>
+          </div>
         )}
         {/*
           Only for a single layer. Several layers have no one angle between
@@ -325,133 +297,242 @@ export function PropertiesPanel({ compiled }: PropertiesPanelProps): JSX.Element
             onChange={setAngle}
           />
         )}
-        {selection.length > 1 && (
-          <p className="muted small">
-            Several layers have no single angle between them, so there is nothing to set — the
-            rotate buttons turn the group about its centre.
-          </p>
-        )}
+        <div className="arrange-row">
+          <div className="button-row">
+            <button type="button" onClick={() => rotate(-15)} title="Turn 15° anticlockwise">
+              <UiIcon name="rotate" size={16} style={{ transform: 'scaleX(-1)' }} /> 15°
+            </button>
+            <button type="button" onClick={() => rotate(15)} title="Turn 15° clockwise">
+              <UiIcon name="rotate" size={16} /> 15°
+            </button>
+            <button type="button" onClick={() => rotate(90)} title="Turn a quarter clockwise">
+              <UiIcon name="rotate" size={16} /> 90°
+            </button>
+          </div>
+          <div className="nudge-grid" aria-label="Move 1 mm">
+            <button type="button" aria-label="Move up 1 mm" onClick={() => nudge(0, -mmToUnits(1))}>
+              <UiIcon name="up" size={16} />
+            </button>
+            <button type="button" aria-label="Move left 1 mm" onClick={() => nudge(-mmToUnits(1), 0)}>
+              <UiIcon name="up" size={16} style={{ transform: 'rotate(-90deg)' }} />
+            </button>
+            <button type="button" aria-label="Move right 1 mm" onClick={() => nudge(mmToUnits(1), 0)}>
+              <UiIcon name="up" size={16} style={{ transform: 'rotate(90deg)' }} />
+            </button>
+            <button type="button" aria-label="Move down 1 mm" onClick={() => nudge(0, mmToUnits(1))}>
+              <UiIcon name="down" size={16} />
+            </button>
+          </div>
+        </div>
         <p className="muted small">
-          Drag to move; drag a side handle to change one dimension, a corner to change both, or the
-          round handle above to rotate. Shift keeps the proportions while resizing and snaps
-          rotation to 15°; Alt resizes about the centre.
+          On the hoop: drag to move, drag a handle to resize, or the round handle to turn. Shift
+          keeps proportions and snaps turning to 15°.
         </p>
       </PanelSection>
 
-      {layer.kind !== 'stitch' && (
-        <>
-          <PanelSection title="Stitch settings">
-            <p className="muted small">
-              Overrides the design defaults for this layer only.
-            </p>
-            <SliderField
-              label="Fill density"
-              value={unitsToMm(settings.fillSpacing)}
-              min={0.2}
-              max={1.5}
-              step={0.05}
-              format={(v) => `${v.toFixed(2)} mm`}
-              onChange={(value) => updateLayerSettings(layer.id, { fillSpacing: mmToUnits(value) })}
-            />
-            <SliderField
-              label="Fill angle"
-              value={settings.fillAngle}
-              min={0}
-              max={179}
-              step={1}
-              format={(v) => `${v}°`}
-              onChange={(value) => updateLayerSettings(layer.id, { fillAngle: value })}
-            />
-            <SliderField
-              label="Satin density"
-              value={unitsToMm(settings.satinDensity)}
-              min={0.2}
-              max={1}
-              step={0.05}
-              format={(v) => `${v.toFixed(2)} mm`}
-              onChange={(value) =>
-                updateLayerSettings(layer.id, { satinDensity: mmToUnits(value) })
-              }
-            />
-            <SliderField
-              label="Pull compensation"
-              value={unitsToMm(settings.pullCompensation)}
-              min={0}
-              max={1}
-              step={0.05}
-              format={(v) => `${v.toFixed(2)} mm`}
-              onChange={(value) =>
-                updateLayerSettings(layer.id, { pullCompensation: mmToUnits(value) })
-              }
-            />
-            <NumberField
-              label="Stitch length"
-              unit="mm"
-              value={unitsToMm(settings.stitchLength)}
-              min={0.5}
-              max={12}
-              step={0.1}
-              decimals={1}
-              onChange={(value) =>
-                updateLayerSettings(layer.id, { stitchLength: mmToUnits(value) })
-              }
-            />
-            <NumberField
-              label="Max satin width"
-              hint="Wider than this gets filled instead"
-              unit="mm"
-              value={unitsToMm(settings.maxSatinWidth)}
-              min={2}
-              max={20}
-              step={0.5}
-              decimals={1}
-              onChange={(value) =>
-                updateLayerSettings(layer.id, { maxSatinWidth: mmToUnits(value) })
-              }
-            />
-          </PanelSection>
+      <CombinePanel />
 
-          <PanelSection title="Underlay">
-            <p className="muted small">
-              Sewn first, to tack the fabric down and lift the top stitching off it.
-            </p>
-            <SelectField
-              label="Type"
-              value={settings.underlay.type}
-              options={UNDERLAY_TYPES}
-              onChange={(value) => updateLayerSettings(layer.id, { underlay: { type: value } })}
-            />
-            <NumberField
-              label="Inset"
-              hint="Keeps the underlay from peeking out"
-              unit="mm"
-              value={unitsToMm(settings.underlay.inset)}
-              min={0}
-              max={3}
-              step={0.1}
-              decimals={1}
-              onChange={(value) =>
-                updateLayerSettings(layer.id, { underlay: { inset: mmToUnits(value) } })
-              }
-            />
-            <CheckboxField
-              label="Use the design defaults"
-              checked={Object.keys(layer.settings).length === 0}
-              hint="Clears every override on this layer"
-              onChange={(checked) => {
-                if (checked) updateLayer(layer.id, { settings: {} });
-              }}
-            />
-          </PanelSection>
-        </>
+      {layer.kind !== 'stitch' && (
+        <PanelSection title="Advanced stitch settings" collapsible defaultOpen={false}>
+          <p className="muted small">
+            For this layer only. The defaults suit 40-weight thread on medium fabric with a
+            cutaway stabiliser.
+          </p>
+          <SliderField
+            label="Fill row spacing"
+            value={unitsToMm(settings.fillSpacing)}
+            min={0.2}
+            max={1.5}
+            step={0.05}
+            format={(v) => `${v.toFixed(2)} mm`}
+            onChange={(value) => updateLayerSettings(layer.id, { fillSpacing: mmToUnits(value) })}
+          />
+          <SliderField
+            label="Fill angle"
+            value={settings.fillAngle}
+            min={0}
+            max={179}
+            step={1}
+            format={(v) => `${v}°`}
+            onChange={(value) => updateLayerSettings(layer.id, { fillAngle: value })}
+          />
+          <SliderField
+            label="Satin spacing"
+            value={unitsToMm(settings.satinDensity)}
+            min={0.2}
+            max={1}
+            step={0.05}
+            format={(v) => `${v.toFixed(2)} mm`}
+            onChange={(value) => updateLayerSettings(layer.id, { satinDensity: mmToUnits(value) })}
+          />
+          <SliderField
+            label="Pull compensation"
+            hint="Widens shapes so the thread pulling in does not leave gaps"
+            value={unitsToMm(settings.pullCompensation)}
+            min={0}
+            max={1}
+            step={0.05}
+            format={(v) => `${v.toFixed(2)} mm`}
+            onChange={(value) =>
+              updateLayerSettings(layer.id, { pullCompensation: mmToUnits(value) })
+            }
+          />
+          <NumberField
+            label="Stitch length"
+            unit="mm"
+            value={unitsToMm(settings.stitchLength)}
+            min={0.5}
+            max={12}
+            step={0.1}
+            decimals={1}
+            onChange={(value) => updateLayerSettings(layer.id, { stitchLength: mmToUnits(value) })}
+          />
+          <NumberField
+            label="Widest satin"
+            hint="Anything wider is filled instead"
+            unit="mm"
+            value={unitsToMm(settings.maxSatinWidth)}
+            min={2}
+            max={20}
+            step={0.5}
+            decimals={1}
+            onChange={(value) => updateLayerSettings(layer.id, { maxSatinWidth: mmToUnits(value) })}
+          />
+          <SelectField
+            label="Underlay"
+            hint="Sewn first, to hold the fabric and lift the top stitches"
+            value={settings.underlay.type}
+            options={UNDERLAY_TYPES}
+            onChange={(value) => updateLayerSettings(layer.id, { underlay: { type: value } })}
+          />
+          <NumberField
+            label="Underlay inset"
+            hint="Keeps the underlay from peeking out"
+            unit="mm"
+            value={unitsToMm(settings.underlay.inset)}
+            min={0}
+            max={3}
+            step={0.1}
+            decimals={1}
+            onChange={(value) =>
+              updateLayerSettings(layer.id, { underlay: { inset: mmToUnits(value) } })
+            }
+          />
+          <CheckboxField
+            label="Use the design defaults"
+            checked={Object.keys(layer.settings).length === 0}
+            hint="Clears every change made on this layer"
+            onChange={(checked) => {
+              if (checked) updateLayer(layer.id, { settings: {} });
+            }}
+          />
+        </PanelSection>
+      )}
+    </>
+  );
+}
+
+function formatDuration(minutes: number): string {
+  if (minutes < 1) return 'under a minute';
+  const whole = Math.round(minutes);
+  if (whole < 60) return `about ${whole} min`;
+  return `about ${Math.floor(whole / 60)} h ${whole % 60} min`;
+}
+
+/** The inspector with nothing selected: is the design ready, and its defaults. */
+export function DesignSummary({ compiled }: { compiled: CompileResult | null }): JSX.Element {
+  const documentSettings = useDocumentStore((state) => state.document.settings);
+  const setDocumentSettings = useDocumentStore((state) => state.setDocumentSettings);
+  const hoop = useDocumentStore((state) => state.document.hoop);
+  const defaults = resolveStitchSettings(documentSettings);
+  const summary = stitchCheckSummary(compiled);
+  const empty = !compiled || compiled.totalStitches === 0;
+
+  return (
+    <>
+      <PanelSection title="Stitch check">
+        {!empty && <p className={summary.ready ? 'ok verdict-line' : 'warn verdict-line'}>{summary.label}</p>}
+        <StitchCheck result={compiled} />
+      </PanelSection>
+
+      {!empty && compiled && (
+        <PanelSection title="At a glance">
+          <dl className="stat-grid">
+            <dt>Stitches</dt>
+            <dd>{compiled.totalStitches.toLocaleString()}</dd>
+            <dt>Thread colours</dt>
+            <dd>{compiled.colorBlocks}</dd>
+            <dt>Size</dt>
+            <dd>
+              {compiled.bounds
+                ? `${unitsToMm(compiled.bounds.maxX - compiled.bounds.minX).toFixed(1)} × ${unitsToMm(
+                    compiled.bounds.maxY - compiled.bounds.minY,
+                  ).toFixed(1)} mm`
+                : '—'}
+            </dd>
+            <dt>Hoop</dt>
+            <dd>
+              {hoop.widthMm} × {hoop.heightMm} mm
+            </dd>
+            <dt>Sewing time</dt>
+            <dd>{formatDuration(compiled.estimatedMinutes)}</dd>
+          </dl>
+        </PanelSection>
       )}
 
-      <PanelSection title="Reference">
+      <p className="muted small inspector-tip">
+        <UiIcon name="info" size={16} /> Click something on the hoop to change its colour, stitch
+        or size.
+      </p>
+
+      <PanelSection title="Design defaults" collapsible defaultOpen={false}>
         <p className="muted small">
-          Defaults are {unitsToMm(DEFAULT_STITCH_SETTINGS.fillSpacing).toFixed(1)} mm fill spacing
-          and {unitsToMm(DEFAULT_STITCH_SETTINGS.satinDensity).toFixed(1)} mm satin density —
-          a conservative middle for 40-weight thread on medium fabric with a cutaway stabiliser.
+          Used by every layer you have not changed yourself.
         </p>
+        <DensityChips settings={defaults} onChange={(values) => setDocumentSettings(values)} />
+        <SliderField
+          label="Fill row spacing"
+          value={unitsToMm(defaults.fillSpacing)}
+          min={0.2}
+          max={1.5}
+          step={0.05}
+          format={(v) => `${v.toFixed(2)} mm`}
+          onChange={(value) => setDocumentSettings({ fillSpacing: mmToUnits(value) })}
+        />
+        <SliderField
+          label="Satin spacing"
+          value={unitsToMm(defaults.satinDensity)}
+          min={0.2}
+          max={1}
+          step={0.05}
+          format={(v) => `${v.toFixed(2)} mm`}
+          onChange={(value) => setDocumentSettings({ satinDensity: mmToUnits(value) })}
+        />
+        <SliderField
+          label="Fill angle"
+          value={defaults.fillAngle}
+          min={0}
+          max={179}
+          step={1}
+          format={(v) => `${v}°`}
+          onChange={(value) => setDocumentSettings({ fillAngle: value })}
+        />
+        <SliderField
+          label="Pull compensation"
+          hint="Widens shapes so the thread pulling in does not leave gaps"
+          value={unitsToMm(defaults.pullCompensation)}
+          min={0}
+          max={1}
+          step={0.05}
+          format={(v) => `${v.toFixed(2)} mm`}
+          onChange={(value) => setDocumentSettings({ pullCompensation: mmToUnits(value) })}
+        />
+        <SelectField
+          label="Underlay"
+          value={defaults.underlay.type}
+          options={UNDERLAY_TYPES}
+          onChange={(value) => setDocumentSettings({ underlay: { type: value } })}
+        />
       </PanelSection>
     </>
   );

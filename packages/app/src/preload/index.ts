@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import {
   IPC,
   type EmbroiderApi,
@@ -21,6 +21,8 @@ const api: EmbroiderApi = {
   getVersion: () => ipcRenderer.invoke(IPC.version),
 
   openProject: () => ipcRenderer.invoke(IPC.openProject),
+  // Only names a file the user has just dropped; it reads nothing.
+  pathForFile: (file: File) => webUtils.getPathForFile(file),
   saveProject: (request: SaveRequest, text: string) =>
     ipcRenderer.invoke(IPC.saveProject, request, text),
 

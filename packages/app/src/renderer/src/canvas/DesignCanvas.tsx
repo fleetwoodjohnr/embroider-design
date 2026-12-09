@@ -35,8 +35,7 @@ import {
   outlineBounds,
 } from './geometry.js';
 import {
-  DARK_THEME,
-  LIGHT_THEME,
+  readCanvasTheme,
   drawBaselineGuide,
   drawGhost,
   drawHoop,
@@ -107,7 +106,8 @@ export function DesignCanvas(): JSX.Element {
   const selectedLayerIds = useDocumentStore((state) => state.selectedLayerIds);
   const pendingShapeId = useDocumentStore((state) => state.pendingShapeId);
   const themeName = useUiStore((state) => state.theme);
-  const theme = themeName === 'dark' ? DARK_THEME : LIGHT_THEME;
+  // Re-read when the theme flips; the colours live in the stylesheet.
+  const theme = useMemo(() => readCanvasTheme(), [themeName]);
   const store = useDocumentStore;
 
   const loadedFonts = useFontStore((state) => state.loaded);
@@ -222,10 +222,16 @@ export function DesignCanvas(): JSX.Element {
     draw();
   }, [draw]);
 
+  // The window, a drawer or the inspector changing size all resize the host.
   useEffect(() => {
-    const onResize = (): void => draw();
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    const container = containerRef.current;
+    if (!container) return;
+    const observer = new ResizeObserver(() => {
+      store.getState().keepHoopFitted(container.clientWidth, container.clientHeight);
+      draw();
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
   }, [draw]);
 
   /*

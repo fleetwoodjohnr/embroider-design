@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   assessSuitability,
   capHeightOf,
@@ -23,6 +23,9 @@ import {
 import { useDocumentStore } from '../state/document-store.js';
 import { useFontStore } from '../state/font-store.js';
 import { NumberField, PanelSection, SelectField, SliderField } from '../components/controls.js';
+import { UiIcon } from '../components/UiIcon.js';
+import { addTextInHoop } from '../state/shape-actions.js';
+import { useUiStore } from '../state/ui-store.js';
 
 /**
  * Text layer controls.
@@ -92,7 +95,7 @@ function TextShapeControls({ layer }: { layer: TextLayer }): JSX.Element {
   };
 
   return (
-    <PanelSection title="Shape">
+    <PanelSection title="Curve the line" collapsible defaultOpen={layer.shape !== undefined}>
       <div className="shape-categories">
         {SHAPE_PRESETS.map((preset) => (
           <button
@@ -239,12 +242,24 @@ export function TextProperties({ layer }: { layer: TextLayer }): JSX.Element {
 
   const capHeight = font ? capHeightOf(font.metrics, layer.size) : layer.size * 0.7;
 
+  // New lettering arrives as the word "Text", selected, so typing replaces it.
+  // The panel is keyed by layer, so this runs once per layer shown.
+  const textRef = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    if (layer.text !== 'Text' || !textRef.current) return;
+    textRef.current.focus();
+    textRef.current.select();
+    // Only on first showing a layer: re-running as the text changes would
+    // steal focus back mid-word.
+  }, []);
+
   return (
     <>
       <PanelSection title="Text">
         <label className="field">
-          <span className="field-label">Content</span>
+          <span className="field-label">Words</span>
           <textarea
+            ref={textRef}
             className="text-area"
             rows={3}
             value={layer.text}
@@ -256,7 +271,7 @@ export function TextProperties({ layer }: { layer: TextLayer }): JSX.Element {
 
         <NumberField
           label="Letter height"
-          hint="Height of a capital — what you actually measure"
+          hint="Height of a capital"
           unit="mm"
           value={unitsToMm(capHeight)}
           min={2}
@@ -339,6 +354,7 @@ export function TextProperties({ layer }: { layer: TextLayer }): JSX.Element {
 
       <PanelSection
         title="Font"
+        collapsible
         action={
           <button type="button" className="link-button" onClick={() => void addFontFile()}>
             Add a file…
@@ -385,7 +401,7 @@ export function TextProperties({ layer }: { layer: TextLayer }): JSX.Element {
         <div className="font-list">
           {shownFamilies.slice(0, 300).map((group) => (
             <div key={group.family} className="font-family">
-              <div className="font-family-name">{group.family}</div>
+              <FamilyName family={group.family} path={group.styles[0].path} />
               <div className="font-styles">
                 {group.styles.map((style) => (
                   <button
@@ -417,6 +433,114 @@ export function TextProperties({ layer }: { layer: TextLayer }): JSX.Element {
             file.
           </p>
         )}
+      </PanelSection>
+    </>
+  );
+}
+
+/*
+ * Font names shown in their own typeface.
+ *
+ * Each face is read and registered only when its row scrolls into view, and
+ * once per session: a machine with a thousand fonts would otherwise read
+ * every file the moment the panel opened.
+ */
+const previewFaces = new Map<string, Promise<string | null>>();
+let previewCount = 0;
+
+function loadPreviewFace(path: string): Promise<string | null> {
+  let pending = previewFaces.get(path);
+  if (!pending) {
+    pending = window.embroider
+      .readFontFile(path)
+      .then(async (bytes) => {
+        if (!bytes) return null;
+        const name = `embroider-preview-${++previewCount}`;
+        const face = new FontFace(name, bytes as Uint8Array<ArrayBuffer>);
+        await face.load();
+        window.document.fonts.add(face);
+        return name;
+      })
+      .catch(() => null);
+    previewFaces.set(path, pending);
+  }
+  return pending;
+}
+
+function FamilyName({ family, path }: { family: string; path: string }): JSX.Element {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [face, setFace] = useState<string | null>(null);
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    let live = true;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      void loadPreviewFace(path).then((name) => {
+        if (live && name) setFace(name);
+      });
+    });
+    observer.observe(element);
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [path]);
+
+  return (
+    <div
+      ref={ref}
+      className="font-family-name"
+      style={face ? { fontFamily: `"${face}", var(--font)` } : undefined}
+    >
+      {family}
+    </div>
+  );
+}
+
+/** The Text drawer: how to add lettering, and where fonts come from. */
+export function TextDrawer(): JSX.Element {
+  const familyCount = useFontStore((state) => state.families.length);
+  const loading = useFontStore((state) => state.loading);
+  const addFontFile = useFontStore((state) => state.addFontFile);
+  const openShapes = useUiStore((state) => state.openShapes);
+  const openDrawer = useUiStore((state) => state.openDrawer);
+
+  return (
+    <>
+      <PanelSection title="Add lettering">
+        <button
+          type="button"
+          className="primary wide"
+          onClick={() => {
+            void addTextInHoop();
+            openDrawer(null);
+          }}
+        >
+          <UiIcon name="text" size={18} /> Add text to the hoop
+        </button>
+        <p className="muted small">
+          Or choose the Text tool (T) and click where the words should go. Type the words, then
+          pick the font and size on the right.
+        </p>
+      </PanelSection>
+      <PanelSection title="Fonts">
+        <p className="muted small">
+          {loading
+            ? 'Looking for fonts on this computer…'
+            : `${familyCount.toLocaleString()} font families found on this computer.`}{' '}
+          Bold, simple fonts sew best; letters under about 6 mm tall lose their detail.
+        </p>
+        <div className="button-column">
+          <button type="button" onClick={() => void addFontFile()}>
+            <UiIcon name="font" size={18} /> Add a font file…
+          </button>
+          <button type="button" onClick={() => openShapes('install')}>
+            <UiIcon name="package" size={18} /> Install a font collection…
+          </button>
+        </div>
       </PanelSection>
     </>
   );

@@ -6,16 +6,25 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  compileDesignDocument,
+  createDesignDocument,
   createImageTraceLayer,
+  hoopSizeUnits,
   threadToHex,
   unitsToMm,
   type AutoDigitizeResult,
   type BoundingBox,
+  type Point,
+  type RingRegion,
   type ImageBackgroundMode,
   type ImageTraceProfile,
   type TraceRecommendation,
 } from '@embroider-design/engine';
-import { useDocumentStore } from '../state/document-store.js';
+import { useDocumentStore, type ViewTransform } from '../state/document-store.js';
+import { useUiStore, type PictureMode } from '../state/ui-store.js';
+import { drawPattern } from '../canvas/preview-render.js';
+import { toast } from '../components/Toast.js';
+import { UiIcon } from '../components/UiIcon.js';
 import { useCustomShapeStore } from '../state/custom-shape-store.js';
 import { decodeRgbaImage, rasterizeSvg, type DecodedImage } from '../utils/decode-image.js';
 import type {
@@ -32,7 +41,6 @@ import {
   SliderField,
 } from '../components/controls.js';
 
-export type ImageImportMode = 'design' | 'sheet';
 
 type SheetResult = Extract<ImageImportWorkerResponse, { type: 'sheet-result' }>['scan'];
 type EditableCell = SheetCellDescriptor & { edited: boolean };
@@ -41,14 +49,20 @@ function baseNameOf(fileName: string): string {
   return fileName.replace(/\.[^.]+$/, '').trim() || 'Icon';
 }
 
+async function decodeFile(name: string, data: Uint8Array): Promise<DecodedImage | 'unreadable'> {
+  const decoded = name.toLowerCase().endsWith('.svg')
+    ? await rasterizeSvg(name, data, 1024)
+    : await decodeRgbaImage(name, data);
+  return decoded ?? 'unreadable';
+}
+
 async function pickImage(): Promise<DecodedImage | null | 'unreadable'> {
   const file = await window.embroider.openImage();
   if (!file) return null;
-  const decoded = file.name.toLowerCase().endsWith('.svg')
-    ? await rasterizeSvg(file.name, file.data, 1024)
-    : await decodeRgbaImage(file.name, file.data);
-  return decoded ?? 'unreadable';
+  return decodeFile(file.name, file.data);
 }
+
+const UNREADABLE = 'That picture could not be read. Try a PNG, JPEG, WebP, BMP, GIF or SVG.';
 
 function createImportWorker(): Worker {
   return new Worker(new URL('../workers/image-import.worker.ts', import.meta.url), {
@@ -86,44 +100,49 @@ function ProfilePicker({
   );
 }
 
-export function ImageImportPanel({
-  mode,
-  onModeChange,
-}: {
-  mode: ImageImportMode;
-  onModeChange(mode: ImageImportMode): void;
-}): JSX.Element {
+export function ImageImportPanel({ mode }: { mode: PictureMode }): JSX.Element {
+  const openPicture = useUiStore((state) => state.openPicture);
   return (
     <>
-      <div className="segmented" role="tablist" aria-label="Image import type">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'design'}
-          className={mode === 'design' ? 'segment segment-active' : 'segment'}
-          onClick={() => onModeChange('design')}
-        >
-          One design
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'sheet'}
-          className={mode === 'sheet' ? 'segment segment-active' : 'segment'}
-          onClick={() => onModeChange('sheet')}
-        >
-          Icon sheet
-        </button>
-      </div>
       {mode === 'design' ? <DesignImport /> : <SheetImport />}
+      <button
+        type="button"
+        className="link-button switch-link"
+        onClick={() => openPicture(mode === 'design' ? 'sheet' : 'design')}
+      >
+        {mode === 'design'
+          ? 'Have a page of many icons? Save them all as shapes instead'
+          : 'Back to turning one picture into stitches'}
+      </button>
     </>
   );
 }
 
+/** Fits a pattern into a canvas of the given size, with a small margin. */
+function fitView(bounds: BoundingBox, width: number, height: number): ViewTransform {
+  const spanX = Math.max(1, bounds.maxX - bounds.minX);
+  const spanY = Math.max(1, bounds.maxY - bounds.minY);
+  const zoom = Math.min(width / spanX, height / spanY) * 0.92;
+  return {
+    zoom,
+    panX: (width - spanX * zoom) / 2 - bounds.minX * zoom,
+    panY: (height - spanY * zoom) / 2 - bounds.minY * zoom,
+  };
+}
+
+function shiftRegions(regions: readonly RingRegion[], dx: number, dy: number): RingRegion[] {
+  const move = (ring: readonly Point[]): Point[] => ring.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+  return regions.map((region) => ({ outer: move(region.outer), holes: region.holes.map(move) }));
+}
+
 function DesignImport(): JSX.Element {
-  const addLayer = useDocumentStore((state) => state.addLayer);
+  const addLayers = useDocumentStore((state) => state.addLayers);
   const hoop = useDocumentStore((state) => state.document.hoop);
+  const hoopOrientation = useDocumentStore((state) => state.document.hoopOrientation);
   const layerCount = useDocumentStore((state) => state.document.layers.length);
+  const openDrawer = useUiStore((state) => state.openDrawer);
+  const droppedImage = useUiStore((state) => state.droppedImage);
+  const takeDroppedImage = useUiStore((state) => state.takeDroppedImage);
   const [source, setSource] = useState<DecodedImage | null>(null);
   const [result, setResult] = useState<AutoDigitizeResult | null>(null);
   const [recommendation, setRecommendation] = useState<TraceRecommendation | null>(null);
@@ -136,20 +155,32 @@ function DesignImport(): JSX.Element {
   const [smoothing, setSmoothing] = useState(1);
   const [mergeSimilar, setMergeSimilar] = useState(true);
   const [widthMm, setWidthMm] = useState(Math.round(hoop.widthMm * 0.7));
-  const [advanced, setAdvanced] = useState(false);
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const requestId = useRef(0);
 
-  const chooseFile = async (): Promise<void> => {
-    const picked = await pickImage();
-    if (picked === null) return;
+  const acceptDecoded = (picked: DecodedImage | 'unreadable'): void => {
     if (picked === 'unreadable') {
-      setError('That image could not be read. Try PNG, JPEG, WebP, BMP, GIF, or SVG.');
+      setError(UNREADABLE);
       return;
     }
     setSource(picked);
+    setShowOriginal(false);
     setError(null);
   };
+
+  const chooseFile = async (): Promise<void> => {
+    const picked = await pickImage();
+    if (picked !== null) acceptDecoded(picked);
+  };
+
+  // A picture dropped onto the window lands here.
+  useEffect(() => {
+    const dropped = droppedImage ? takeDroppedImage() : null;
+    if (dropped) void decodeFile(dropped.name, dropped.data).then(acceptDecoded);
+    // `acceptDecoded` only sets state, so it need not be a dependency.
+  }, [droppedImage, takeDroppedImage]);
 
   useEffect(() => {
     if (!source) return;
@@ -175,7 +206,7 @@ function DesignImport(): JSX.Element {
     worker.onerror = () => {
       if (requestId.current !== id) return;
       setResult(null);
-      setError('The image processor could not start. Please try the image again.');
+      setError('The picture could not be processed. Please try it again.');
       setBusy(false);
       worker.terminate();
     };
@@ -195,11 +226,52 @@ function DesignImport(): JSX.Element {
     return () => worker.terminate();
   }, [source, profile, widthMm, autoColors, colors, backgroundMode, smoothing, mergeSimilar]);
 
+  const usedColors = autoColors ? (recommendation?.colors ?? colors) : colors;
+
+  /** The trace as layers, centred in the hoop, exactly as they would be added. */
+  const layers = useMemo(() => {
+    if (!result || !source) return [];
+    const hoopSize = hoopSizeUnits(hoop, hoopOrientation);
+    const dx = (hoopSize.width - result.width) / 2;
+    const dy = (hoopSize.height - result.height) / 2;
+    return result.colors.map((traced, index) =>
+      createImageTraceLayer(shiftRegions(traced.regions, dx, dy), {
+        name: `${baseNameOf(source.name)} — ${traced.color.description ?? threadToHex(traced.color)}`,
+        index: layerCount + index,
+        thread: traced.color,
+        source: {
+          name: source.name,
+          dataUrl: source.dataUrl,
+          width: source.image.width,
+          height: source.image.height,
+        },
+        traceOptions: { profile, colors: usedColors, backgroundMode, smoothing, widthMm },
+      }),
+    );
+    // `layerCount` only picks default colours, which every traced layer overrides.
+  }, [result, source, hoop, hoopOrientation, profile, usedColors, backgroundMode, smoothing, widthMm]);
+
+  /**
+   * The real stitches. Compiled by the same code that writes the machine file,
+   * so what this shows is what will be sewn — not a coloured tracing of it.
+   */
+  const stitched = useMemo(() => {
+    if (layers.length === 0) return null;
+    try {
+      const document = createDesignDocument({ hoop });
+      return compileDesignDocument({ ...document, hoopOrientation, layers });
+    } catch {
+      return null;
+    }
+  }, [layers, hoop, hoopOrientation]);
+
   useEffect(() => {
     const canvas = previewRef.current;
-    if (!canvas || !result) return;
+    if (!canvas || !stitched?.bounds) return;
     const width = canvas.clientWidth;
-    const height = Math.max(80, Math.round((width * result.height) / Math.max(1, result.width)));
+    const spanX = stitched.bounds.maxX - stitched.bounds.minX;
+    const spanY = stitched.bounds.maxY - stitched.bounds.minY;
+    const height = Math.min(320, Math.max(120, Math.round((width * spanY) / Math.max(1, spanX))));
     const ratio = window.devicePixelRatio || 1;
     canvas.width = width * ratio;
     canvas.height = height * ratio;
@@ -208,82 +280,73 @@ function DesignImport(): JSX.Element {
     if (!context) return;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
-    const scale = width / result.width;
-    for (const traced of result.colors) {
-      context.fillStyle = threadToHex(traced.color);
-      context.beginPath();
-      for (const region of traced.regions) {
-        for (const ring of [region.outer, ...region.holes]) {
-          ring.forEach((point, index) => {
-            if (index === 0) context.moveTo(point.x * scale, point.y * scale);
-            else context.lineTo(point.x * scale, point.y * scale);
-          });
-          context.closePath();
-        }
-      }
-      context.fill('evenodd');
-    }
-  }, [result]);
+    drawPattern(context, fitView(stitched.bounds, width, height), stitched.pattern, {
+      showJumps: false,
+    });
+  }, [stitched, showOriginal]);
 
-  const addAsLayers = (): void => {
-    if (!result || !source) return;
-    let index = layerCount;
-    for (const traced of result.colors) {
-      addLayer(
-        createImageTraceLayer(traced.regions, {
-          name: `${baseNameOf(source.name)} — ${traced.color.description ?? threadToHex(traced.color)}`,
-          index: index++,
-          thread: traced.color,
-          source: {
-            name: source.name,
-            dataUrl: source.dataUrl,
-            width: source.image.width,
-            height: source.image.height,
-          },
-          traceOptions: {
-            profile,
-            colors: autoColors ? (recommendation?.colors ?? colors) : colors,
-            backgroundMode,
-            smoothing,
-            widthMm,
-          },
-        }),
-        false,
-      );
-    }
+  const addToDesign = (): void => {
+    if (layers.length === 0) return;
+    addLayers(layers);
+    toast(
+      `Added ${layers.length} colour${layers.length === 1 ? '' : 's'} from ${source?.name ?? 'the picture'}`,
+      'success',
+    );
+    setSource(null);
+    setResult(null);
+    openDrawer(null);
   };
+
+  const warnings = [...(recommendation?.warnings ?? []), ...(result?.warnings ?? [])].filter(
+    (warning, index, all) => all.indexOf(warning) === index,
+  );
+  const sizeMax = Math.round(Math.max(hoop.widthMm, hoop.heightMm));
 
   return (
     <>
-      <PanelSection title="Choose artwork">
-        <p className="muted small">
-          PNG, JPEG, WebP, BMP, GIF, and SVG are supported. Logos and flat illustrations make the
-          cleanest embroidery.
-        </p>
-        <button type="button" className="primary" onClick={() => void chooseFile()}>
-          Choose artwork…
+      <PanelSection title="1. Choose a picture">
+        <button
+          type="button"
+          className={dragOver ? 'drop-zone drop-zone-active' : 'drop-zone'}
+          onClick={() => void chooseFile()}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={() => setDragOver(false)}
+        >
+          {source ? (
+            <img src={source.dataUrl} alt="" className="drop-thumb" />
+          ) : (
+            <UiIcon name="upload" size={32} />
+          )}
+          <strong>{source ? source.name : 'Choose a picture, or drop one here'}</strong>
+          <span>
+            {source
+              ? 'Click to pick a different one'
+              : 'Logos and flat drawings with a few solid colours work best.'}
+          </span>
         </button>
-        {source && <p className="file-chip">{source.name}</p>}
         {error && <p className="warn small">{error}</p>}
       </PanelSection>
 
       {source && (
         <>
-          <PanelSection title="Choose the finish">
-            <ProfilePicker value={profile} onChange={setProfile} />
+          <PanelSection title="2. Size and colours">
             <NumberField
-              label="Finished width"
+              label="Width on the fabric"
               unit="mm"
               value={widthMm}
               min={10}
-              max={Math.round(Math.max(hoop.widthMm, hoop.heightMm))}
+              max={sizeMax}
               step={5}
               decimals={0}
               onChange={setWidthMm}
             />
             <CheckboxField
-              label="Choose thread colours automatically"
-              hint="Balances clarity with fewer thread changes"
+              label="Choose thread colours for me"
+              hint="Fewer thread changes, still clear"
               checked={autoColors}
               onChange={setAutoColors}
             />
@@ -296,52 +359,67 @@ function DesignImport(): JSX.Element {
                 onChange={setColors}
               />
             )}
-            <button
-              type="button"
-              className="link advanced-toggle"
-              onClick={() => setAdvanced(!advanced)}
-            >
-              {advanced ? 'Hide advanced settings' : 'Advanced settings'}
-            </button>
-            {advanced && (
-              <div className="advanced-settings">
-                <SelectField<ImageBackgroundMode>
-                  label="Background"
-                  value={backgroundMode}
-                  options={[
-                    { value: 'auto', label: 'Detect automatically' },
-                    { value: 'remove', label: 'Remove edge colour' },
-                    { value: 'keep', label: 'Keep everything' },
-                  ]}
-                  onChange={setBackgroundMode}
-                />
-                <SliderField
-                  label="Edge smoothing"
-                  value={smoothing}
-                  min={0}
-                  max={3}
-                  hint="Raise for noisy or compressed artwork"
-                  onChange={setSmoothing}
-                />
-                <CheckboxField
-                  label="Merge near-identical colours"
-                  checked={mergeSimilar}
-                  onChange={setMergeSimilar}
-                />
-              </div>
-            )}
+            <SelectField<ImageBackgroundMode>
+              label="Background"
+              value={backgroundMode}
+              options={[
+                { value: 'auto', label: 'Leave out automatically' },
+                { value: 'remove', label: 'Leave out the colour around the edge' },
+                { value: 'keep', label: 'Sew everything, background too' },
+              ]}
+              onChange={setBackgroundMode}
+            />
+            <details className="more-options">
+              <summary>More options</summary>
+              <ProfilePicker value={profile} onChange={setProfile} />
+              <SliderField
+                label="Smooth the edges"
+                value={smoothing}
+                min={0}
+                max={3}
+                hint="Raise for blurry or compressed pictures"
+                onChange={setSmoothing}
+              />
+              <CheckboxField
+                label="Merge colours that are almost the same"
+                checked={mergeSimilar}
+                onChange={setMergeSimilar}
+              />
+            </details>
           </PanelSection>
 
-          <PanelSection title="Check before adding">
-            <div className="import-comparison">
-              <figure>
-                <img src={source.dataUrl} alt="Original artwork" />
-                <figcaption>Original</figcaption>
-              </figure>
-              <figure className="trace-result-frame">
+          <PanelSection
+            title="3. Check the stitches"
+            action={
+              <div className="mini-switch" role="tablist" aria-label="Preview">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!showOriginal}
+                  className={showOriginal ? '' : 'mini-active'}
+                  onClick={() => setShowOriginal(false)}
+                >
+                  Stitches
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={showOriginal}
+                  className={showOriginal ? 'mini-active' : ''}
+                  onClick={() => setShowOriginal(true)}
+                >
+                  Original
+                </button>
+              </div>
+            }
+          >
+            <div className="trace-preview-frame">
+              {showOriginal ? (
+                <img src={source.dataUrl} alt="The original picture" />
+              ) : (
                 <canvas ref={previewRef} className="trace-preview" />
-                <figcaption>{busy ? 'Tracing…' : 'Stitch preview'}</figcaption>
-              </figure>
+              )}
+              {busy && <span className="trace-busy">Working out the stitches…</span>}
             </div>
             {result && (
               <>
@@ -354,22 +432,43 @@ function DesignImport(): JSX.Element {
                   ))}
                 </div>
                 <p className="muted small">
-                  {result.colors.length} thread colours ·{' '}
-                  {result.colors.reduce((sum, entry) => sum + entry.regions.length, 0)} clean shapes
-                  · {unitsToMm(result.width).toFixed(0)} × {unitsToMm(result.height).toFixed(0)} mm
+                  {result.colors.length} thread colour{result.colors.length === 1 ? '' : 's'}
+                  {stitched && ` · ${stitched.totalStitches.toLocaleString()} stitches`} ·{' '}
+                  {unitsToMm(result.width).toFixed(0)} × {unitsToMm(result.height).toFixed(0)} mm
                 </p>
-                {result.warnings.map((warning) => (
+                {result.droppedColors.length > 0 && (
+                  <p className="muted small trace-dropped">
+                    Left out as too small or too close to another colour:{' '}
+                    {result.droppedColors.map((color, index) => (
+                      <span
+                        key={index}
+                        className="swatch"
+                        title={color.description ?? threadToHex(color)}
+                        style={{ background: threadToHex(color) }}
+                      />
+                    ))}
+                  </p>
+                )}
+                {warnings.map((warning) => (
                   <p key={warning} className="warn small">
                     {warning}
                   </p>
                 ))}
+                {stitched?.quality.checks
+                  .filter((check) => check.level === 'warn')
+                  .map((check) => (
+                    <p key={check.title} className="warn small">
+                      {check.title}
+                      {check.detail ? ` — ${check.detail}` : ''}
+                    </p>
+                  ))}
                 <button
                   type="button"
-                  className="primary"
-                  disabled={busy || result.colors.length === 0}
-                  onClick={addAsLayers}
+                  className="primary wide"
+                  disabled={busy || layers.length === 0}
+                  onClick={addToDesign}
                 >
-                  Add to design
+                  <UiIcon name="add" size={18} /> Add to design
                 </button>
               </>
             )}

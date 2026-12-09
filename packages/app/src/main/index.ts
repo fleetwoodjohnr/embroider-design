@@ -1,10 +1,11 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, shell } from 'electron';
 import { electronApp, is, optimizer } from '@electron-toolkit/utils';
 import { IPC } from '../shared/ipc-contract.js';
 import { registerIpcHandlers } from './ipc.js';
 import { buildMenu } from './menu.js';
 import { registerUpdater } from './updater.js';
+import icon from '../../resources/icon.png?asset';
 
 /**
  * The Electron entry point.
@@ -29,8 +30,11 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 680,
     show: false,
-    backgroundColor: '#eee8de',
+    // Matches the first frame the renderer paints, so there is no flash.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#16191b' : '#f3efe8',
     title: 'Embroider Design',
+    // Windows takes the icon from the executable; Linux needs it handed over.
+    ...(process.platform === 'linux' ? { icon } : {}),
     autoHideMenuBar: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -71,6 +75,7 @@ function createWindow(): void {
 
 void app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.embroiderdesign.app');
+  if (is.dev) console.log(`[embroider] settings folder: ${app.getPath('userData')}`);
   app.on('browser-window-created', (_event, window) => {
     optimizer.watchWindowShortcuts(window);
   });

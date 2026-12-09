@@ -30,8 +30,13 @@ export interface PreviewOptions {
   showNeedle?: boolean;
 }
 
-const JUMP_COLOR = 'rgba(255, 255, 255, 0.22)';
-const TRIM_COLOR = 'rgba(255, 120, 120, 0.55)';
+// Mid-grey and dashed, so travel reads on the light and the dark theme alike
+// and is never mistaken for a grey thread.
+const JUMP_COLOR = 'rgba(128, 128, 128, 0.75)';
+const TRIM_COLOR = 'rgba(214, 69, 69, 0.85)';
+
+/** Below this on-screen width a thread is one plain stroke; shading would be mush. */
+const SHADE_MIN_WIDTH = 2.5;
 
 export function drawPattern(
   context: CanvasRenderingContext2D,
@@ -58,12 +63,31 @@ export function drawPattern(
   let previous: Point | null = null;
   let needle: Point | null = null;
   let drawing = false;
+  let threadRun = false;
 
+  /**
+   * Strokes the pending run. A run of thread is drawn three times — a soft
+   * shadow, the colour, then a thin highlight down its middle — so that at
+   * working zoom each stitch reads as a strand of thread rather than a line.
+   */
   const flush = (): void => {
-    if (drawing) {
+    if (!drawing) return;
+    drawing = false;
+    const width = context.lineWidth;
+    if (!threadRun || width < SHADE_MIN_WIDTH) {
       context.stroke();
-      drawing = false;
+      return;
     }
+    const colour = context.strokeStyle;
+    context.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+    context.lineWidth = width + 1;
+    context.stroke();
+    context.strokeStyle = colour;
+    context.lineWidth = width;
+    context.stroke();
+    context.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+    context.lineWidth = width * 0.3;
+    context.stroke();
   };
 
   const beginPath = (strokeStyle: string, width: number): void => {
@@ -71,6 +95,8 @@ export function drawPattern(
     context.beginPath();
     context.strokeStyle = strokeStyle;
     context.lineWidth = width;
+    context.setLineDash(strokeStyle === JUMP_COLOR ? [4, 4] : []);
+    threadRun = strokeStyle !== JUMP_COLOR;
     drawing = true;
   };
 
@@ -119,6 +145,7 @@ export function drawPattern(
           flush();
           currentStyle = '';
           const p = toScreen(view, point);
+          context.setLineDash([]);
           context.strokeStyle = TRIM_COLOR;
           context.lineWidth = 1.5;
           context.beginPath();
@@ -151,6 +178,7 @@ export function drawPattern(
   flush();
 
   if (options.showNeedle && needle && limit < stitches.length) {
+    context.setLineDash([]);
     const p = toScreen(view, needle);
     context.beginPath();
     context.arc(p.x, p.y, 5, 0, Math.PI * 2);

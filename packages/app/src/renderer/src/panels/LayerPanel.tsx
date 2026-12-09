@@ -1,5 +1,7 @@
 import { threadToHex, type CompileResult, type Layer } from '@embroider-design/engine';
 import { useDocumentStore } from '../state/document-store.js';
+import { MenuButton } from '../components/MenuButton.js';
+import { UiIcon } from '../components/UiIcon.js';
 
 /**
  * The layer stack.
@@ -12,9 +14,17 @@ import { useDocumentStore } from '../state/document-store.js';
 
 const KIND_LABEL: Record<Layer['kind'], string> = {
   shape: 'Shape',
-  text: 'Text',
-  image: 'Traced',
-  stitch: 'Imported',
+  text: 'Lettering',
+  image: 'From a picture',
+  stitch: 'Machine file',
+};
+
+/** The engine's stitch names, as the inspector words them. */
+const TYPE_LABEL: Record<string, string> = {
+  fill: 'fill',
+  satin: 'satin',
+  running: 'outline',
+  bean: 'bold outline',
 };
 
 interface LayerPanelProps {
@@ -44,7 +54,8 @@ export function LayerPanel({ compiled }: LayerPanelProps): JSX.Element {
       <div className="panel-empty">
         <p>No layers yet.</p>
         <p className="muted">
-          Draw a shape, place some text, or import an image to get started.
+          Add a picture, a shape or some lettering and it appears here, in the order it will be
+          sewn.
         </p>
       </div>
     );
@@ -72,21 +83,29 @@ export function LayerPanel({ compiled }: LayerPanelProps): JSX.Element {
         </button>
         <button
           type="button"
+          className="icon-button"
           onClick={groupSelection}
           disabled={selected.size < 2}
           title="Group so they move as one (Ctrl+G)"
+          aria-label="Group"
         >
-          Group
+          <UiIcon name="group" size={18} />
         </button>
         <button
           type="button"
+          className="icon-button"
           onClick={ungroupSelection}
           disabled={selectedGroups.size === 0}
           title="Split the group apart (Ctrl+Shift+G)"
+          aria-label="Ungroup"
         >
-          Ungroup
+          <UiIcon name="ungroup" size={18} />
         </button>
       </div>
+
+      <p className="muted small layer-order-note">
+        <UiIcon name="needle" size={14} /> Sewn from the bottom of the list up.
+      </p>
 
       {/* Last sewn at the bottom of the list, like the stack it represents. */}
       {[...layers].reverse().map((layer, reverseIndex) => {
@@ -119,13 +138,14 @@ export function LayerPanel({ compiled }: LayerPanelProps): JSX.Element {
             <button
               type="button"
               className="icon-button"
-              title={layer.visible ? 'Hide' : 'Show'}
+              title={layer.visible ? 'Hide (it will not be sewn)' : 'Show'}
+              aria-label={layer.visible ? 'Hide' : 'Show'}
               onClick={(event) => {
                 event.stopPropagation();
                 updateLayer(layer.id, { visible: !layer.visible });
               }}
             >
-              {layer.visible ? '◉' : '○'}
+              <UiIcon name={layer.visible ? 'eye' : 'eye-off'} size={18} />
             </button>
             <span className="swatch" style={{ background: threadToHex(layer.thread) }} />
             <div className="layer-main">
@@ -146,7 +166,7 @@ export function LayerPanel({ compiled }: LayerPanelProps): JSX.Element {
                   </>
                 )}
                 {result?.skipped && layer.visible && (
-                  <span className="warn"> · nothing generated</span>
+                  <span className="warn"> · nothing to sew</span>
                 )}
                 {!layer.visible && ' · hidden'}
               </span>
@@ -154,61 +174,37 @@ export function LayerPanel({ compiled }: LayerPanelProps): JSX.Element {
             <div className="layer-actions">
               <button
                 type="button"
-                className="icon-button"
-                title={layer.locked ? 'Unlock' : 'Lock'}
+                className={layer.locked ? 'icon-button tool-active' : 'icon-button'}
+                title={layer.locked ? 'Unlock' : 'Lock, so it cannot be moved by accident'}
+                aria-label={layer.locked ? 'Unlock' : 'Lock'}
                 onClick={(event) => {
                   event.stopPropagation();
                   updateLayer(layer.id, { locked: !layer.locked });
                 }}
               >
-                {layer.locked ? '🔒' : '🔓'}
+                <UiIcon name={layer.locked ? 'lock' : 'unlock'} size={18} />
               </button>
-              <button
-                type="button"
-                className="icon-button"
-                title="Sew later"
-                disabled={index === layers.length - 1}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  moveLayer(layer.id, 1);
-                }}
+              <MenuButton
+                label={`More for ${layer.name}`}
+                align="end"
+                items={[
+                  { label: 'Duplicate', hint: 'Ctrl+D', onSelect: () => duplicateLayer(layer.id) },
+                  {
+                    label: 'Sew later',
+                    disabled: index === layers.length - 1,
+                    onSelect: () => moveLayer(layer.id, 1),
+                  },
+                  {
+                    label: 'Sew earlier',
+                    disabled: index === 0,
+                    onSelect: () => moveLayer(layer.id, -1),
+                  },
+                  'separator',
+                  { label: 'Delete', hint: 'Del', danger: true, onSelect: () => removeLayer(layer.id) },
+                ]}
               >
-                ↑
-              </button>
-              <button
-                type="button"
-                className="icon-button"
-                title="Sew earlier"
-                disabled={index === 0}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  moveLayer(layer.id, -1);
-                }}
-              >
-                ↓
-              </button>
-              <button
-                type="button"
-                className="icon-button"
-                title="Duplicate"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  duplicateLayer(layer.id);
-                }}
-              >
-                ⧉
-              </button>
-              <button
-                type="button"
-                className="icon-button danger"
-                title="Delete"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  removeLayer(layer.id);
-                }}
-              >
-                ✕
-              </button>
+                <UiIcon name="more" size={18} />
+              </MenuButton>
             </div>
           </div>
         );
@@ -222,6 +218,9 @@ function summariseTypes(types: readonly string[]): string {
   const counts = new Map<string, number>();
   for (const type of types) counts.set(type, (counts.get(type) ?? 0) + 1);
   return [...counts.entries()]
-    .map(([type, count]) => (count > 1 ? `${count}x ${type}` : type))
+    .map(([type, count]) => {
+      const label = TYPE_LABEL[type] ?? type;
+      return count > 1 ? `${count}× ${label}` : label;
+    })
     .join(', ');
 }
