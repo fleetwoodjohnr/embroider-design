@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!--
+    The Embroider Design mark: a stitched flower in a hoop.
+    One source for every size the app ships. `npm run icon -w @embroider-design/app`
+    renders it to resources/icon.png and resources/icons/*.png, and the in-app
+    BrandMark draws this same file, so the two can never drift apart.
+    Shapes are kept bold on purpose: at 16 px only the hoop, the coral bloom and
+    the gold centre survive, and those are what make it recognisable.
+  -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f6f63"/>
+      <stop offset="1" stop-color="#14514a"/>
+    </linearGradient>
+    <radialGradient id="fabric" cx="0.45" cy="0.4" r="0.7">
+      <stop offset="0" stop-color="#fffdf8"/>
+      <stop offset="1" stop-color="#f1e8da"/>
+    </radialGradient>
+    <linearGradient id="hoop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e2b77c"/>
+      <stop offset="0.5" stop-color="#c8935a"/>
+      <stop offset="1" stop-color="#a87444"/>
+    </linearGradient>
+    <linearGradient id="petal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0846f"/>
+      <stop offset="1" stop-color="#d4574a"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4fae8d"/>
+      <stop offset="1" stop-color="#2d8068"/>
+    </linearGradient>
+    <clipPath id="inside"><circle cx="256" cy="276" r="150"/></clipPath>
+  </defs>
+
+  <!-- Tile -->
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+
+  <!-- Hoop clamp -->
+  <rect x="222" y="66" width="68" height="44" rx="10" fill="#a87444"/>
+  <rect x="234" y="52" width="44" height="22" rx="7" fill="#e9c27c"/>
+
+  <!-- Outer and inner hoop rings with the fabric stretched between -->
+  <circle cx="256" cy="276" r="186" fill="url(#hoop)"/>
+  <circle cx="256" cy="276" r="186" fill="none" stroke="#7d5330" stroke-width="6" opacity="0.35"/>
+  <circle cx="256" cy="276" r="164" fill="#b98250"/>
+  <circle cx="256" cy="276" r="152" fill="url(#fabric)"/>
+
+  <g clip-path="url(#inside)">
+    <!-- A faint weave, so the fabric reads as cloth at large sizes -->
+    <g stroke="#e6dac7" stroke-width="2" opacity="0.7">
+      <path d="M96 140h320M96 172h320M96 204h320M96 236h320M96 268h320M96 300h320M96 332h320M96 364h320M96 396h320"/>
+    </g>
+
+    <!-- Stem, sewn as a running stitch -->
+    <path d="M256 292 C 250 340, 262 380, 252 426" fill="none" stroke="#2d8068" stroke-width="12"
+          stroke-linecap="round" stroke-dasharray="20 9"/>
+
+    <!-- Leaves, with a satin direction line down each -->
+    <path d="M254 368 C 214 344, 176 350, 158 378 C 194 398, 232 394, 254 368 Z" fill="url(#leaf)"/>
+    <path d="M254 368 C 214 372, 186 376, 166 378" fill="none" stroke="#e8f5ee" stroke-width="3" opacity="0.6"/>
+    <path d="M258 340 C 296 312, 338 316, 356 344 C 322 366, 282 364, 258 340 Z" fill="url(#leaf)"/>
+    <path d="M258 340 C 296 342, 326 344, 348 344" fill="none" stroke="#e8f5ee" stroke-width="3" opacity="0.6"/>
+  </g>
+
+  <!-- Bloom: five petals -->
+  <g transform="translate(256 228)">
+    <g fill="url(#petal)" stroke="#b9443a" stroke-width="4">
+      <path d="M0 -8 C -34 -40, -30 -96, 0 -104 C 30 -96, 34 -40, 0 -8 Z"/>
+      <path d="M0 -8 C -34 -40, -30 -96, 0 -104 C 30 -96, 34 -40, 0 -8 Z" transform="rotate(72)"/>
+      <path d="M0 -8 C -34 -40, -30 -96, 0 -104 C 30 -96, 34 -40, 0 -8 Z" transform="rotate(144)"/>
+      <path d="M0 -8 C -34 -40, -30 -96, 0 -104 C 30 -96, 34 -40, 0 -8 Z" transform="rotate(216)"/>
+      <path d="M0 -8 C -34 -40, -30 -96, 0 -104 C 30 -96, 34 -40, 0 -8 Z" transform="rotate(288)"/>
+    </g>
+    <!-- Satin highlights, one per petal -->
+    <g fill="none" stroke="#ffd9cf" stroke-width="4" stroke-linecap="round" opacity="0.75">
+      <path d="M-8 -30 C -14 -56, -10 -78, -2 -90"/>
+      <path d="M-8 -30 C -14 -56, -10 -78, -2 -90" transform="rotate(72)"/>
+      <path d="M-8 -30 C -14 -56, -10 -78, -2 -90" transform="rotate(144)"/>
+      <path d="M-8 -30 C -14 -56, -10 -78, -2 -90" transform="rotate(216)"/>
+      <path d="M-8 -30 C -14 -56, -10 -78, -2 -90" transform="rotate(288)"/>
+    </g>
+    <!-- French-knot centre -->
+    <circle r="34" fill="#f2bd45" stroke="#b9862a" stroke-width="5"/>
+    <g fill="#c48f2b">
+      <circle cx="-12" cy="-10" r="5"/><circle cx="10" cy="-12" r="5"/><circle cx="14" cy="9" r="5"/>
+      <circle cx="-10" cy="12" r="5"/><circle cx="1" cy="0" r="5"/>
+    </g>
+  </g>
+
+  <!-- Needle and thread crossing the hoop -->
+  <path d="M309 100 C 330 52, 418 58, 436 118 C 450 166, 420 200, 392 186" fill="none" stroke="#f2bd45"
+        stroke-width="7" stroke-linecap="round"/>
+  <g transform="rotate(-45 356 148)">
+    <rect x="352" y="64" width="9" height="150" rx="4.5" fill="#eef1f2" stroke="#7b8790" stroke-width="3"/>
+    <ellipse cx="356.5" cy="80" rx="2" ry="8" fill="#7b8790"/>
+  </g>
+</svg>

@@ -7,6 +7,9 @@ directories:
 files:
   - out/**/*
   - package.json
+  # The window icon on Linux. electron-vite's `?asset` import resolves it to
+  # resources/icon.png beside the app and expects it unpacked from the asar.
+  - resources/icon.png
 asarUnpack:
   - resources/**
 # The bundled typefaces. These are read from disk by path at runtime, so they
@@ -44,6 +47,49 @@ win:
   # that exists under a third name. Hard-coding a space-free name makes the file
   # on disk, the entry in latest.yml and the uploaded asset identical.
   artifactName: Embroider-Design-${version}-setup.${ext}
+# Linux: an AppImage for any distribution (and the one that self-updates
+# without a password), plus native packages for apt and dnf.
+#
+# Nothing here may change the app's *name*. Electron derives the settings folder
+# from it, so setting productName would move every existing Windows user's
+# saved shapes and installed fonts out from under them on the next update.
+# The Linux identity is set with Linux-only keys instead.
+linux:
+  target:
+    - AppImage
+    - deb
+    - rpm
+  category: Graphics
+  # The package name would otherwise come from "@embroider-design/app" and turn
+  # into "@embroider-designapp" in /usr/bin, Icon= and the .desktop filename.
+  executableName: embroider-design
+  icon: resources/icons
+  synopsis: Design embroidery and export machine-ready files
+  description: >-
+    Free embroidery design software. Draw shapes and lettering, turn a picture
+    into stitches, preview the stitch-out and export PES, DST, EXP, JEF, VP3 and
+    XXX files.
+  # deb and rpm will not build without a maintainer address. The repository
+  # owner's GitHub no-reply address, never a personal one.
+  maintainer: fleetwoodjohnr <fleetwoodjohnr@users.noreply.github.com>
+  vendor: Embroider Design contributors
+  desktop:
+    Name: Embroider Design
+    Comment: Design embroidery and export machine-ready files
+    Keywords: embroidery;stitch;pes;dst;sewing;
+    # Lets GNOME and KDE match the running window to its launcher, so the dock
+    # shows the right icon and groups the window under it.
+    StartupWMClass: embroider-design
+  # Same reasoning as win.artifactName below: no spaces, ever.
+  artifactName: Embroider-Design-${version}-${arch}.${ext}
+deb:
+  packageName: embroider-design
+  artifactName: embroider-design_${version}_${arch}.${ext}
+rpm:
+  packageName: embroider-design
+  artifactName: embroider-design-${version}.${arch}.${ext}
+appImage:
+  artifactName: Embroider-Design-${version}-${arch}.${ext}
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true

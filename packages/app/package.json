@@ -6,6 +6,7 @@
   "license": "MIT",
   "repository": "https://github.com/fleetwoodjohnr/embroider-design.git",
   "main": "./out/main/index.js",
+  "desktopName": "embroider-design.desktop",
   "author": "Embroider Design contributors",
   "scripts": {
     "dev": "electron-vite dev",
@@ -13,10 +14,13 @@
     "typecheck:web": "tsc -p tsconfig.web.json --noEmit --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "build": "npm run typecheck && electron-vite build",
-    "icon": "node scripts/make-icon.mjs",
+    "icon": "electron scripts/make-icon.mjs",
     "start": "electron-vite preview",
-    "package": "npm run build && electron-builder --win",
-    "test": "vitest run test"
+    "package": "npm run build && electron-builder",
+    "test": "vitest run test",
+    "package:linux": "npm run build && electron-builder --linux AppImage deb rpm",
+    "package:win": "npm run build && electron-builder --win",
+    "screenshots": "electron scripts/screenshots.mjs"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.1",
