@@ -135,7 +135,8 @@ interface DocumentState {
 
 const INITIAL_ZOOM = 0.35;
 // Room round the hoop's field for its drawn ring (up to 66 px), and below it
-// for the floating toolbar.
+// for the design view's floating toolbar. The stitches view has its controls
+// under the canvas instead, so it centres the hoop in the whole height.
 const FIT_MARGIN = 80;
 const FIT_TOOLBAR = 72;
 // The view fitToHoop last produced; still current means nobody moved it since.
@@ -585,7 +586,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
   fitToHoop: (viewportWidth, viewportHeight) => {
     const state = get();
     const size = hoopSizeUnits(state.document.hoop, state.document.hoopOrientation);
-    const tall = viewportHeight - FIT_TOOLBAR;
+    const tall = viewportHeight - (state.showPreview ? 0 : FIT_TOOLBAR);
     const zoom = Math.max(
       0.05,
       Math.min(

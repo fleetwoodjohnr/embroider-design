@@ -12,9 +12,11 @@ module.exports = {
     es2022: true,
     browser: true,
   },
-  ignorePatterns: ['dist/', 'out/', 'release/', 'node_modules/', '*.cjs'],
+  // Generated catalogue data: megabytes of path strings, nothing to lint.
+  ignorePatterns: ['dist/', 'out/', 'release/', 'node_modules/', '*.cjs', '*.generated.ts'],
   rules: {
-    '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
+    // A rest sibling is how a property is left out of a copy: `{ a: _, ...rest }`.
+    '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', ignoreRestSiblings: true }],
     '@typescript-eslint/no-explicit-any': 'off',
   },
 };
