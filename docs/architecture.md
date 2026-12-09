@@ -2,7 +2,7 @@
 
 ## Goals
 
-Embroider Design is a Windows desktop application that lets a user create
+Embroider Design is a desktop application for Windows and Linux that lets a user create
 embroidery designs (shapes, lettering, auto-digitized images) and export them
 as machine-ready embroidery files, primarily for a Brother PE900 (`.PES`) but
 also in other major consumer/prosumer formats (`.DST`, `.EXP`, `.JEF`, `.VP3`,
@@ -110,9 +110,12 @@ Two details that matter and are easy to get wrong:
 Text layers are digitized, not rendered as pre-made embroidery font glyphs.
 
 A small cursive-heavy set ships with the app (`resources/fonts`, wired up in
-`electron-builder.yml`) because Windows itself has almost no script faces;
-everything else comes from the machine. `main/fonts.ts` enumerates `C:\Windows\Fonts` and
-`%LOCALAPPDATA%\Microsoft\Windows\Fonts`, plus any file the user adds by hand;
+`electron-builder.yml`) because neither Windows nor most Linux distributions
+ship script faces; everything else comes from the machine. `main/fonts.ts`
+enumerates `C:\Windows\Fonts` and `%LOCALAPPDATA%\Microsoft\Windows\Fonts` on
+Windows, and on Linux walks `/usr/share/fonts`, `/usr/local/share/fonts`,
+`~/.local/share/fonts`, `~/.fonts` and each `$XDG_DATA_DIRS/fonts` recursively
+(following symlinks, once each), plus any file the user adds by hand;
 `lettering/font-loader.ts` parses one with `opentype.js` when a layer needs it,
 and `lettering/font-catalog.ts` does the pure dedupe/group/search work over the
 resulting descriptors. The parsed catalog is cached in `userData`, keyed by
@@ -263,9 +266,10 @@ change wire output while staying self-consistent with our own reader.
 
 The dev machine (and, by design, any target end-user machine) should not need
 Python or any pre-installed runtime — Electron bundles Chromium + Node, and
-`electron-builder` produces a normal Windows installer (NSIS). The engine
-package has no Electron dependency, so in principle a future CLI could reuse
-it, but the shipped product is a single Windows desktop app.
+`electron-builder` produces a normal Windows installer (NSIS) and, for Linux,
+an AppImage, a `.deb` and an `.rpm` from the same build. The engine package has
+no Electron dependency, so in principle a future CLI could reuse it, but the
+shipped product is a single desktop app.
 
 ### Where the work happens
 

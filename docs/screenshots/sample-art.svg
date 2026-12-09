@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 440">
+  <!-- Sample artwork for the README screenshots: a potted cactus in flat colours. -->
+  <path d="M120 300 h160 l-18 120 h-124 z" fill="#d4693a"/>
+  <rect x="104" y="282" width="192" height="34" rx="8" fill="#b4522a"/>
+  <path d="M200 70 c34 0 52 28 52 62 v150 h-104 v-150 c0-34 18-62 52-62 z" fill="#3e9a5a"/>
+  <path d="M148 196 h-30 c-20 0-32-14-32-34 v-34 c0-12 8-20 18-20 s18 8 18 20 v30 h26 z" fill="#3e9a5a"/>
+  <path d="M252 168 h30 c20 0 32-14 32-34 v-24 c0-12-8-20-18-20 s-18 8-18 20 v22 h-26 z" fill="#3e9a5a"/>
+  <path d="M184 100 v172 M216 100 v172" stroke="#2a6c3e" stroke-width="7" stroke-linecap="round"/>
+  <g fill="#ee5c8a">
+    <ellipse cx="200" cy="52" rx="13" ry="24"/>
+    <ellipse cx="200" cy="52" rx="13" ry="24" transform="rotate(60 200 62)"/>
+    <ellipse cx="200" cy="52" rx="13" ry="24" transform="rotate(-60 200 62)"/>
+  </g>
+  <circle cx="200" cy="62" r="11" fill="#f5c242"/>
+</svg>

@@ -25,14 +25,17 @@ restart. This document is how you make a release it can find.
 ## Cutting a release
 
 **Pushing the tag is the release.** `.github/workflows/release.yml` runs on any
-`v*` tag: it installs, checks the tag against the app's version, runs the engine
-tests, builds, and publishes with `electron-builder --publish always`.
+`v*` tag. Its `windows` job installs, checks the tag against the app's version,
+runs the tests, builds, publishes the installer and sets the release notes from
+`docs/release-notes.md`. Its `linux` job then runs on Ubuntu and adds the
+AppImage, `.deb` and `.rpm` to the same release. It waits for the Windows job so
+there is only ever one release to upload into.
 
 1. **Bump the version.** `electron-updater` compares the release's version with
    `packages/app/package.json`'s `version`, so that is the field that matters:
 
-   ```powershell
-   npm version 0.8.0 --workspace @embroider-design/app --no-git-tag-version
+   ```bash
+   npm version 0.8.1 --workspace @embroider-design/app --no-git-tag-version
    ```
 
    Keep the root `package.json` in step by hand if you want them to match; only
@@ -40,34 +43,52 @@ tests, builds, and publishes with `electron-builder --publish always`.
    build if the tag and that field disagree, because a release whose version
    does not match is one no installed copy will ever offer.
 
-2. **Commit, tag and push:**
+2. **Push the commit, and prove the build before tagging:**
 
-   ```powershell
-   git commit -am "Ship 0.8.0"
+   ```bash
+   git commit -am "Ship 0.8.1"
    git push origin main
-   git tag v0.8.0
-   git push origin v0.8.0
-   ```
-
-   The tag is what starts the build. Pushing the commit alone releases nothing.
-
-3. **Watch it, and confirm it is live.** The build takes a few minutes:
-
-   ```powershell
+   gh workflow run release.yml --ref main
    gh run watch
-   gh release view v0.8.0
    ```
 
-   The release must carry three assets:
+   That dispatch run builds every package without publishing anything. Both
+   jobs must pass. A tag whose Linux job fails leaves a release with only the
+   Windows installer and a broken `latest-linux.yml` story, so find out first.
+
+3. **Tag and push the tag:**
+
+   ```bash
+   git tag v0.8.1
+   git push origin v0.8.1
+   ```
+
+   The tag is what starts the release. Pushing the commit alone releases nothing.
+
+4. **Watch it, and confirm it is live.** The build takes a few minutes:
+
+   ```bash
+   gh run watch
+   gh release view v0.8.1
+   ```
+
+   The release must carry these assets:
 
    | File | Why it matters |
    |---|---|
-   | `Embroider-Design-0.8.0-setup.exe` | the installer users download |
-   | `latest.yml` | **the file the updater reads** — version, filename, SHA-512 |
+   | `Embroider-Design-0.8.1-setup.exe` | the Windows installer |
+   | `latest.yml` | **the file the Windows updater reads**: version, filename, SHA-512 |
+   | `Embroider-Design-0.8.1-x86_64.AppImage` | runs on any Linux distribution, and updates itself |
+   | `latest-linux.yml` | the file the AppImage's updater reads |
+   | `embroider-design_0.8.1_amd64.deb` | Ubuntu, Debian, Mint, Pop!_OS |
+   | `embroider-design-0.8.1.x86_64.rpm` | Fedora, RHEL, openSUSE |
    | `*.blockmap` | lets the updater download only the changed parts |
 
    Without `latest.yml` in the release assets, installed copies will keep
-   reporting that they are up to date. If you ever build the installer by hand
+   reporting that they are up to date. The `.deb` and `.rpm` never update
+   themselves: `latest-linux.yml` describes only the AppImage, and files under
+   `/opt` need root to replace, so those installs get new versions through the
+   package manager. The app knows this and does not check. If you ever build the installer by hand
    and attach it to a release yourself, attach `latest.yml` too.
 
    `releaseType: release` in `electron-builder.yml` means the release is created
@@ -75,8 +96,8 @@ tests, builds, and publishes with `electron-builder --publish always`.
    Check it anyway, because the updater ignores drafts and prereleases and the
    symptom is silence rather than an error:
 
-   ```powershell
-   Invoke-RestMethod 'https://api.github.com/repos/fleetwoodjohnr/embroider-design/releases/latest'
+   ```bash
+   curl -s 'https://api.github.com/repos/fleetwoodjohnr/embroider-design/releases/latest' | grep -E '"(tag_name|draft|prerelease)"'
    ```
 
    If it did come out as a draft, publish it from the GitHub UI or
@@ -84,9 +105,9 @@ tests, builds, and publishes with `electron-builder --publish always`.
 
 Within 30 minutes every running copy will notice.
 
-`workflow_dispatch` runs the same build without publishing and attaches the
-installer to the run, which is how to check the pipeline still works without
-cutting a release.
+`workflow_dispatch` runs the same build without publishing and attaches every
+package to the run (`gh run download <run-id>`), which is how step 2 checks the
+pipeline before anything is published.
 
 ## The failure this workflow exists to prevent
 
