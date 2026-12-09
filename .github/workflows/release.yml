@@ -107,7 +107,11 @@ jobs:
     # racing to create a second release (it uploads into a published release
     # up to two hours old). The Windows job also sets the release notes.
     needs: windows
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest. From Ubuntu 26.04, rpm 6 builds in a buildroot of its
+    # own choosing, while the fpm 1.9.3 that electron-builder 24 bundles still
+    # stages files where the old one was, so every .rpm fails with "File not
+    # found". 24.04 ships rpm 4.18, which works. Move on with electron-builder.
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v4
