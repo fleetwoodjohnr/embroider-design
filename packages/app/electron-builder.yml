@@ -64,18 +64,17 @@ linux:
   # into "@embroider-designapp" in /usr/bin, Icon= and the .desktop filename.
   executableName: embroider-design
   icon: resources/icons
-  synopsis: Design embroidery and export machine-ready files
-  description: >-
-    Free embroidery design software. Draw shapes and lettering, turn a picture
-    into stitches, preview the stitch-out and export PES, DST, EXP, JEF, VP3 and
-    XXX files.
+  synopsis: Free embroidery design software
+  # electron-builder writes this into the .desktop file as its Comment, the
+  # tooltip in application menus, overriding any desktop.Comment; so it is the
+  # short line. The .deb shows it under the synopsis.
+  description: Design embroidery and export machine-ready files
   # deb and rpm will not build without a maintainer address. The repository
   # owner's GitHub no-reply address, never a personal one.
   maintainer: fleetwoodjohnr <fleetwoodjohnr@users.noreply.github.com>
   vendor: Embroider Design contributors
   desktop:
     Name: Embroider Design
-    Comment: Design embroidery and export machine-ready files
     Keywords: embroidery;stitch;pes;dst;sewing;
     # Lets GNOME and KDE match the running window to its launcher, so the dock
     # shows the right icon and groups the window under it.
@@ -84,6 +83,20 @@ linux:
   artifactName: Embroider-Design-${version}-${arch}.${ext}
 deb:
   packageName: embroider-design
+  # electron-builder's own list, plus ALSA: Electron links libasound.so.2 and
+  # will not start without it, which a minimal Ubuntu or Debian lacks. The t64
+  # packages on Ubuntu 24.04 and later provide these older names.
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+    - libasound2
   artifactName: embroider-design_${version}_${arch}.${ext}
 rpm:
   packageName: embroider-design
