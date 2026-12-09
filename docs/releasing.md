@@ -54,7 +54,7 @@ there is only ever one release to upload into.
 
    That dispatch run builds every package without publishing anything. Both
    jobs must pass. A tag whose Linux job fails leaves a release with only the
-   Windows installer and a broken `latest-linux.yml` story, so find out first.
+   Windows installer and no Linux update file, so find out first.
 
 3. **Tag and push the tag:**
 
@@ -85,11 +85,13 @@ there is only ever one release to upload into.
    | `*.blockmap` | lets the updater download only the changed parts |
 
    Without `latest.yml` in the release assets, installed copies will keep
-   reporting that they are up to date. The `.deb` and `.rpm` never update
-   themselves: `latest-linux.yml` describes only the AppImage, and files under
-   `/opt` need root to replace, so those installs get new versions through the
-   package manager. The app knows this and does not check. If you ever build the installer by hand
+   reporting that they are up to date. If you ever build the installer by hand
    and attach it to a release yourself, attach `latest.yml` too.
+
+   The `.deb` and `.rpm` never update themselves. `latest-linux.yml` lists them
+   as well as the AppImage, but installing one means replacing files under
+   `/opt` as root, so those installs get new versions through the package
+   manager. The app knows this and does not check.
 
    `releaseType: release` in `electron-builder.yml` means the release is created
    already published rather than as a draft — the default would be `draft`.

@@ -50,9 +50,10 @@ export function updatesSupported(): boolean {
 }
 
 /**
- * A .deb or .rpm install. The release's `latest-linux.yml` describes only the
- * AppImage, and replacing files under /opt needs root anyway, so these update
- * through the package manager — a check here would only ever report an error.
+ * A .deb or .rpm install. `latest-linux.yml` does list those packages too, but
+ * installing one means replacing files under /opt as root, which a desktop
+ * app should not be prompting for on its own, so these update through the
+ * package manager instead.
  */
 function isLinuxSystemPackage(): boolean {
   return process.platform === 'linux' && !process.env.APPIMAGE;
