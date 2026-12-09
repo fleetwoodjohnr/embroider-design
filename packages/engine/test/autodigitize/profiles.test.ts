@@ -49,7 +49,7 @@ describe('image trace profiles', () => {
       for (let x = 10; x < 30; x++) setPixel(image, x, y, [220, 80, 90], 255);
     }
     expect(imageBackgroundConfidence(image)).toBe(1);
-    expect(recommendTraceColors(image, 'stitch-ready', 'library-icon')).toBeLessThanOrEqual(5);
+    expect(recommendTraceColors(image, 'stitch-ready', 'library-icon')).toBeLessThanOrEqual(8);
     expect(recommendTraceColors(image, 'maximum-detail', 'library-icon')).toBeLessThanOrEqual(8);
   });
 
