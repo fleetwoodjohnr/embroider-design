@@ -1,39 +1,39 @@
-# Embroider Design 0.8.1
+# Embroider Design 0.8.2
 
-A simpler app, cleaner stitch-outs, and Linux.
+120 new icons, and fixes for the flaws 0.8.1 shipped with.
 
-**Easier to use**
-- A new layout: one top bar, a rail of panels on the left (Picture, Shapes,
-  Text, Layers, Hoop), the design in the middle, and settings for whatever you
-  click on the right.
-- A start screen with the four things people come to do, and drag-and-drop of
-  pictures, designs and machine files onto the window.
-- Picture to stitches shows the real stitches before you add them, with the
-  thread colours and any warnings. The fine controls are under More options.
-- Export asks for your machine's brand and picks the format.
-- A stitch check in the status bar: "Ready to sew", or what to look at first.
-- Light / Normal / Dense stitching, plain names for stitch types, and the
-  advanced settings tucked away until you want them.
-- Rename, Move and Save as a shape work again: they used a browser prompt that
-  the desktop app never showed.
-- New app icon, a full set of interface icons, a real hoop on the canvas, and
-  thread-shaded stitches in the preview. Light and dark themes follow your
-  system. Press ? or F1 for every shortcut.
+**New icons**
+- 120 traced miniatures from The Laine Store: 24 dogs, 16 other pets (cats,
+  rabbits, a pony, a budgie and more), and 80 holiday, seasonal and occasion
+  minis. 347 shapes and icons in all.
+- A new Celebrations & milestones group, for New Year, Diwali, Lunar New Year,
+  Eid, a new baby, a new home, a retirement and the like. Christmas is now
+  Christmas & winter.
+- Search finds them by name, by occasion, and by "laine".
+
+**Better pictures to stitches**
+- Thin parts of a transparent picture are kept: stems, bows, leaves, legs and
+  drops. Pictures that are slightly see-through all over lost whole parts.
+- A picture saved as a shape can now use up to 8 thread colours, not 5, so a
+  small accent such as a blue bow keeps its own thread.
 
 **Cleaner stitch-outs**
-- Every thread end is tied in and tied off.
-- Pieces sew in the nearest order, satin columns start where their underlay
-  ended, and no stitch is longer than the machine allows: fewer jumps and trims.
-- Pictures keep their small details: each flat colour of clip-art gets its own
-  thread, matched exactly, and anti-aliased edges no longer leave slivers or
-  halos.
+- Satin no longer fans out at sharp bends: the column is split at the corner,
+  and the pieces overlap to cover it.
+- Satin no longer sews past the edge of a shape where a column ends at a
+  slant against it.
+- Automatic satin is capped at 7 mm. Wider parts sew as fill, which lies flat
+  where long satin stitches would be loose and catch. Designs made in 0.8.1
+  that relied on the old 10 mm default restitch with the new cap when opened.
 
-**Linux**
-- AppImage (any distribution, updates itself), `.deb` (Ubuntu, Debian, Mint)
-  and `.rpm` (Fedora, RHEL, openSUSE). Install instructions are in the README.
-- Finds every installed font on Linux, including fonts in subfolders.
+**Fixes**
+- The hoop is centred in the stitches view, not pushed up.
+- The `.deb` now depends on the sound library (`libasound2`), which minimal
+  Ubuntu installs lacked.
+- The app's menu entry shows a short description.
 
-Designs saved by 0.8.0 open unchanged, and 0.8.1 designs open in 0.8.0.
+Designs saved by 0.8.1 open with their shapes, colours and settings intact;
+only the stitches change, where noted above.
 
 As with every embroidery file, test-stitch on scrap fabric before using an
 important garment or finished item.
