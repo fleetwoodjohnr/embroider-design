@@ -112,6 +112,42 @@ export function railsFromCenterline(
 }
 
 /**
+ * Whether a rung across `direction` at `point` is inside the region out to
+ * half its width each side. A column meeting a flat edge at a slant reaches it
+ * with one corner of its end rung first; checking only the centre let that
+ * corner sew 2 mm past the edge. Half a rung, not all of it, so a round tip
+ * may still round its corners over.
+ */
+function rungInside(
+  point: Point,
+  direction: Point,
+  halfWidth: number,
+  inside: (point: Point) => boolean,
+): boolean {
+  const sideX = (-direction.y * halfWidth) / 2;
+  const sideY = (direction.x * halfWidth) / 2;
+  return (
+    inside(point) &&
+    inside({ x: point.x + sideX, y: point.y + sideY }) &&
+    inside({ x: point.x - sideX, y: point.y - sideY })
+  );
+}
+
+/** How far out a free end can go: its half-width, or less where that would leave the region. */
+function extendedTip(
+  end: Point,
+  direction: Point,
+  halfWidth: number,
+  inside: (point: Point) => boolean,
+): Point | null {
+  for (let reach = halfWidth; reach > halfWidth * 0.1; reach *= 0.8) {
+    const tip = towards(end, direction, reach);
+    if (rungInside(tip, direction, halfWidth, inside)) return tip;
+  }
+  return null;
+}
+
+/**
  * Builds a column from one skeleton branch.
  *
  * Free ends are pushed out by their own half-width so the column reaches the
@@ -121,6 +157,8 @@ export function railsFromCenterline(
 export function branchToColumnSpec(
   branch: SkeletonBranch,
   widthLimit = Infinity,
+  /** Whether a point is inside the region, so an extended end stays in it. */
+  inside: (point: Point) => boolean = () => true,
 ): SatinColumnSpec | null {
   if (branch.points.length < 2) return null;
 
@@ -130,11 +168,9 @@ export function branchToColumnSpec(
   if (!branch.closed) {
     if (!branch.startAtJunction) {
       const direction = unit(center[0], center[1], -1);
-      if (direction) {
-        center.unshift({
-          x: center[0].x + direction.x * halfWidths[0],
-          y: center[0].y + direction.y * halfWidths[0],
-        });
+      const tip = direction && extendedTip(center[0], direction, halfWidths[0], inside);
+      if (tip) {
+        center.unshift(tip);
         halfWidths.unshift(halfWidths[0]);
       }
     }
@@ -142,11 +178,9 @@ export function branchToColumnSpec(
       const n = center.length;
       const width = halfWidths[halfWidths.length - 1];
       const direction = unit(center[n - 2], center[n - 1], 1);
-      if (direction) {
-        center.push({
-          x: center[n - 1].x + direction.x * width,
-          y: center[n - 1].y + direction.y * width,
-        });
+      const tip = direction && extendedTip(center[n - 1], direction, width, inside);
+      if (tip) {
+        center.push(tip);
         halfWidths.push(width);
       }
     }
@@ -298,7 +332,10 @@ export function splitColumnAtCorners(
   const widthIn = halfWidths[first];
   const widthOut = halfWidths[last];
   // Short of the walls themselves, which a point exactly on may or may not count.
-  if (!inside(towards(apex, incoming, widthOut * 0.8)) || !inside(towards(apex, outgoing, widthIn * 0.8))) {
+  if (
+    !rungInside(towards(apex, incoming, widthOut * 0.8), incoming, widthIn, inside) ||
+    !rungInside(towards(apex, outgoing, widthIn * 0.8), outgoing, widthOut, inside)
+  ) {
     return [spec];
   }
 
@@ -412,7 +449,7 @@ export function regionToSatinColumns(
     // Junction clusters produce stubs a pixel or two long; they add stitches
     // where the adjoining strokes already cover.
     if (!branch.closed && pathLength(branch.points) < minLength) continue;
-    const spec = branchToColumnSpec(branch, widthLimit);
+    const spec = branchToColumnSpec(branch, widthLimit, inside);
     if (spec) columns.push(...splitColumnAtCorners(spec, inside));
   }
   return columns;

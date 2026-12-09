@@ -173,6 +173,35 @@ describe('branchToColumnSpec', () => {
     expect(Math.max(...xs)).toBeGreaterThan(392);
   });
 
+  it('keeps a slanted end inside a flat edge it runs into', () => {
+    // A stroke heading up and to the right, ending 40 units below a flat top
+    // at y = 0 with a half-width of 40. Extended the full 40 along its slant,
+    // the end rung's upper corner sat 15 units above the edge.
+    const branch = {
+      points: [
+        { x: 0, y: 110 },
+        { x: 20, y: 75 },
+        { x: 40, y: 40 },
+      ],
+      halfWidths: [40, 40, 40],
+      closed: false,
+      startAtJunction: true,
+      endAtJunction: false,
+    };
+    const below = (point: Point): boolean => point.y > 0;
+    const spec = branchToColumnSpec(branch, Infinity, below)!;
+    const end = spec.center[spec.center.length - 1];
+    const last = spec.rails.left.length - 1;
+    for (const corner of [spec.rails.left[last], spec.rails.right[last]]) {
+      // Half a rail out from the centre is inside; the corner may round over.
+      expect((end.y + corner.y) / 2).toBeGreaterThan(0);
+    }
+    expect(end.y).toBeLessThan(40);
+    // Unconstrained, the same branch still reaches its full length.
+    const free = branchToColumnSpec(branch)!;
+    expect(distance(free.center[free.center.length - 1], { x: 40, y: 40 })).toBeCloseTo(40);
+  });
+
   it('caps the half-width at the limit it is given', () => {
     const branches = skeletonizeRegion([BAR], { minCell: 1 });
     const spec = branchToColumnSpec(branches![0], 5);
