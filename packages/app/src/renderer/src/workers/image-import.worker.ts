@@ -5,7 +5,6 @@ import {
   autoDigitizeImage,
   cropSheetSelection,
   libraryShapeFromImage,
-  mergeSimilarColors,
   mmToUnits,
   resolveTraceProfile,
   scanIconSheet,
@@ -20,6 +19,9 @@ import type {
 } from './image-import-types.js';
 
 const worker = self as unknown as DedicatedWorkerGlobalScope;
+
+/** `mergeSimilarColors`' default: closer than any two threads you could buy. */
+const MERGE_THRESHOLD = 40;
 
 function send(message: ImageImportWorkerResponse): void {
   worker.postMessage(message);
@@ -46,7 +48,7 @@ worker.onmessage = (event: MessageEvent<ImageImportWorkerRequest>) => {
     if (request.type === 'trace-design') {
       const recommendation = analyzeImageForTrace(request.image, request.profile, 'design');
       const settings = resolveTraceProfile(request.profile, 'design');
-      let result = autoDigitizeImage(request.image, {
+      const result = autoDigitizeImage(request.image, {
         targetWidth: mmToUnits(request.widthMm),
         colors: request.autoColors ? recommendation.colors : request.colors,
         backgroundMode: request.backgroundMode,
@@ -57,8 +59,8 @@ worker.onmessage = (event: MessageEvent<ImageImportWorkerRequest>) => {
         contourSmoothing: settings.contourSmoothing,
         simplifyPixelRatio: settings.simplifyPixelRatio,
         minRegionAreaMm2: settings.minRegionAreaMm2,
+        mergeThreshold: (request.mergeSimilar ?? settings.mergeSimilar) ? MERGE_THRESHOLD : 0,
       });
-      if (request.mergeSimilar ?? settings.mergeSimilar) result = mergeSimilarColors(result);
       send({ id: request.id, type: 'design-result', result, recommendation });
       return;
     }

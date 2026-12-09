@@ -2,7 +2,7 @@ import { regionToRings } from '../geometry/regions.js';
 import { applyToPoints } from '../geometry/transform.js';
 import { thread, threadLuminance, threadToHex, type ThreadColor } from '../pattern/thread.js';
 import type { RgbaImage } from '../autodigitize/image-data.js';
-import { autoDigitizeImage, mergeSimilarColors } from '../autodigitize/pipeline.js';
+import { autoDigitizeImage } from '../autodigitize/pipeline.js';
 import {
   resolveTraceProfile,
   type ImageBackgroundMode,
@@ -106,7 +106,7 @@ export function libraryShapeFromImage(
   options: ShapeFromImageOptions,
 ): LibraryShape | null {
   const profile = resolveTraceProfile(options.profile ?? 'stitch-ready', 'library-icon');
-  let traced = autoDigitizeImage(image, {
+  const traced = autoDigitizeImage(image, {
     targetWidth: AUTHORING_BOX,
     colors: options.colors ?? profile.colors,
     backgroundMode: options.backgroundMode ?? 'auto',
@@ -117,8 +117,8 @@ export function libraryShapeFromImage(
     contourSmoothing: profile.contourSmoothing,
     simplifyPixelRatio: profile.simplifyPixelRatio,
     minRegionAreaMm2: ((options.profile ? profile.minFeatureUnits : MIN_FEATURE_UNITS) / 10) ** 2,
+    mergeThreshold: (options.mergeSimilar ?? profile.mergeSimilar) ? 40 : 0,
   });
-  if (options.mergeSimilar ?? profile.mergeSimilar) traced = mergeSimilarColors(traced);
   if (traced.colors.length === 0) return null;
 
   const colours = traced.colors.map((entry) => ({

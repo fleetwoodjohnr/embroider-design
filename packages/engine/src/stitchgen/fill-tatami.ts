@@ -1,4 +1,5 @@
 import { distance, lerp, type Point } from '../geometry/point.js';
+import { distanceToPolyline, pointInPolygonWithHoles } from '../geometry/path.js';
 import { concentricInsets } from '../geometry/offset.js';
 import { groupSegmentsIntoRuns, scanFillSegments, type FillSegment } from '../geometry/scanline.js';
 import { degreesToRadians, type StitchSettings } from './settings.js';
@@ -84,7 +85,7 @@ export function generateTatamiFill(
 
   const runs: Point[][] = [];
   for (const run of groupSegmentsIntoRuns(segments)) {
-    const path: Point[] = [];
+    let path: Point[] = [];
     for (const segment of run) {
       const stagger = (segment.row % staggerRepeat) * staggerStep;
       const rowPoints = stitchRow(segment, stitchLength, stagger, settings.minStitchLength);
@@ -96,12 +97,54 @@ export function generateTatamiFill(
         const toStart = distance(tail, rowPoints[0]);
         const toEnd = distance(tail, rowPoints[rowPoints.length - 1]);
         if (toEnd < toStart) rowPoints.reverse();
+        const turn = connectRows(tail, rowPoints[0], stitchLength, rings, spacing);
+        if (turn === null) {
+          // The turn would cut across a notch: end this run here and let the
+          // caller travel, rather than lay one long stitch over bare fabric.
+          if (path.length >= 2) runs.push(path);
+          path = [];
+        } else {
+          for (const point of turn) path.push(point);
+        }
       }
       for (const point of rowPoints) path.push(point);
     }
     if (path.length >= 2) runs.push(path);
   }
   return runs;
+}
+
+/**
+ * The stitches between the end of one row and the start of the next.
+ *
+ * Rows that shift sideways — a shallow edge, a lobe — can leave the turn far
+ * longer than a stitch. Left alone that is a single 15–20 mm stitch, which
+ * snags. A turn that stays inside the shape is cut into stitch-length pieces;
+ * one that leaves it returns `null` so the run splits there.
+ */
+function connectRows(
+  from: Point,
+  to: Point,
+  stitchLength: number,
+  rings: readonly (readonly Point[])[],
+  tolerance: number,
+): Point[] | null {
+  const length = distance(from, to);
+  if (length <= stitchLength) return [];
+  // Along a straight edge the turn runs *on* the outline, where an inside test
+  // is a coin toss; within a row spacing of the outline counts as inside.
+  const inside = [0.25, 0.5, 0.75].every((t) => {
+    const p = lerp(from, to, t);
+    return (
+      pointInPolygonWithHoles(p, rings[0], rings.slice(1)) ||
+      rings.some((ring) => distanceToPolyline(p, ring, true) <= tolerance)
+    );
+  });
+  if (!inside) return null;
+  const pieces = Math.ceil(length / stitchLength);
+  const out: Point[] = [];
+  for (let i = 1; i < pieces; i++) out.push(lerp(from, to, i / pieces));
+  return out;
 }
 
 /**

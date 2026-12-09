@@ -7,3 +7,4 @@ export * from './fill-tatami.js';
 export * from './underlay.js';
 export * from './stitch-router.js';
 export * from './region.js';
+export * from './run-order.js';

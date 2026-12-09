@@ -15,8 +15,9 @@ import { threadsEqual, type ThreadColor } from '../pattern/thread.js';
 import { unitsToMm } from '../pattern/units.js';
 import { resolveStitchSettings, type StitchSettings } from '../stitchgen/settings.js';
 import { generatePathStitches, generateRegionStitches } from '../stitchgen/region.js';
+import { orientRunsFrom, sewNearestFirst } from '../stitchgen/run-order.js';
 import type { ResolvedStitchType } from '../stitchgen/stitch-router.js';
-import { groupRingsIntoRegions } from '../geometry/regions.js';
+import { groupRingsIntoRegions, type RingRegion } from '../geometry/regions.js';
 import type { EmbroideryFont } from '../lettering/font.js';
 import { generateTextStitches } from '../lettering/glyph-to-stitch.js';
 import type { DesignDocument } from './design-document.js';
@@ -59,10 +60,47 @@ export interface LayerCompileResult {
   warnings: string[];
   skipped: boolean;
   bounds: BoundingBox | null;
+  /** Regions of the layer too small or thin to produce any stitches. */
+  emptyRegions: number;
 }
+
+export interface QualityCheck {
+  level: 'ok' | 'warn';
+  /** One short line, in plain words. */
+  title: string;
+  /** What to do about it, when there is something to do. */
+  detail?: string;
+}
+
+/**
+ * What a digitizer looks at before sending a file to the machine. Every number
+ * comes from the compiled pattern, so it describes the file that will be
+ * written, not the design as drawn.
+ */
+export interface StitchQuality {
+  /** Sewn stitches shorter than `SHORT_STITCH_UNITS`: they cut thread and bunch. */
+  shortStitches: number;
+  /** Sewn stitches longer than `LONG_STITCH_UNITS`: they snag and loosen. */
+  longStitches: number;
+  longestStitch: number;
+  jumps: number;
+  trims: number;
+  /** Visible layers that produced nothing. */
+  emptyLayers: number;
+  checks: QualityCheck[];
+}
+
+/** 0.3 mm. Below row spacing, so a fill's row turns never count. */
+export const SHORT_STITCH_UNITS = 3;
+/**
+ * 10 mm: the default `maxStitchLength`, past which satin is already split. A
+ * stitch longer than this got through a path that should have split it.
+ */
+export const LONG_STITCH_UNITS = 100;
 
 export interface CompileResult {
   pattern: EmbPattern;
+  quality: StitchQuality;
   layers: LayerCompileResult[];
   warnings: string[];
   bounds: BoundingBox | null;
@@ -90,33 +128,52 @@ function layerSettings(document: DesignDocument, layer: Layer): StitchSettings {
   });
 }
 
+/**
+ * Stitches every region, nearest first from the needle, each pass starting
+ * where the last one ended. Regions are picked by their outline's vertices,
+ * which is where the first run of a region can begin.
+ */
+function stitchRegions(
+  regions: readonly RingRegion[],
+  settings: StitchSettings,
+  stitchType: Layer['stitchType'],
+  result: LayerCompileResult,
+  start: Point,
+): Point[][] {
+  return sewNearestFirst(
+    regions,
+    (region) => region.outer,
+    (region, from) => {
+      const generated = generateRegionStitches(regionToRings(region), settings, stitchType, from);
+      result.types.push(generated.type);
+      result.reasons.push(generated.reason);
+      if (generated.runs.length === 0) result.emptyRegions++;
+      return generated.runs;
+    },
+    start,
+  );
+}
+
 function compileShapeLayer(
   layer: Extract<Layer, { kind: 'shape' }>,
   settings: StitchSettings,
   result: LayerCompileResult,
+  start: Point,
 ): ColorRun[] {
-  const runs: Point[][] = [];
   // Merged first: a part drawn as overlapping blobs is one filled area, and
   // stitching it as several would sew the seams twice in the same thread.
   const rings = mergeOverlappingRings(
     shapeToRings(layer.geometry).map((ring) => applyToPoints(layer.transform, ring)),
   );
-
-  for (const region of groupRingsIntoRegions(rings)) {
-    const generated = generateRegionStitches(
-      regionToRings(region),
-      settings,
-      layer.stitchType,
-    );
-    result.types.push(generated.type);
-    result.reasons.push(generated.reason);
-    for (const run of generated.runs) runs.push(run);
-  }
+  const runs = stitchRegions(groupRingsIntoRegions(rings), settings, layer.stitchType, result, start);
 
   for (const path of shapeToOpenPaths(layer.geometry)) {
     const transformed = applyToPoints(layer.transform, path);
     const type = layer.stitchType === 'bean' ? 'bean' : 'running';
-    for (const run of generatePathStitches(transformed, settings, type)) runs.push(run);
+    const from = runs.length > 0 ? runs[runs.length - 1][runs[runs.length - 1].length - 1] : start;
+    for (const run of orientRunsFrom(generatePathStitches(transformed, settings, type), from)) {
+      runs.push(run);
+    }
     result.types.push(type);
     result.reasons.push('Open path — stitched as a line');
   }
@@ -129,6 +186,7 @@ function compileTextLayer(
   settings: StitchSettings,
   context: CompileContext,
   result: LayerCompileResult,
+  start: Point,
 ): ColorRun[] {
   if (layer.text.trim().length === 0) {
     result.skipped = true;
@@ -168,7 +226,10 @@ function compileTextLayer(
 
   // The layout is block-relative; place it at the layer origin, then transform.
   const matrix = compose(translation(layer.origin.x, layer.origin.y), layer.transform);
-  const runs = stitched.runs.map((run) => applyToPoints(matrix, run));
+  const runs = orientRunsFrom(
+    stitched.runs.map((run) => applyToPoints(matrix, run)),
+    start,
+  );
   return runs.length > 0 ? [{ thread: layer.thread, runs }] : [];
 }
 
@@ -176,15 +237,13 @@ function compileImageLayer(
   layer: Extract<Layer, { kind: 'image' }>,
   settings: StitchSettings,
   result: LayerCompileResult,
+  start: Point,
 ): ColorRun[] {
-  const runs: Point[][] = [];
-  for (const region of layer.regions) {
-    const rings = regionToRings(region).map((ring) => applyToPoints(layer.transform, ring));
-    const generated = generateRegionStitches(rings, settings, layer.stitchType);
-    result.types.push(generated.type);
-    result.reasons.push(generated.reason);
-    for (const run of generated.runs) runs.push(run);
-  }
+  const regions = layer.regions.map((region) => ({
+    outer: applyToPoints(layer.transform, region.outer),
+    holes: region.holes.map((hole) => applyToPoints(layer.transform, hole)),
+  }));
+  const runs = stitchRegions(regions, settings, layer.stitchType, result, start);
   return runs.length > 0 ? [{ thread: layer.thread, runs }] : [];
 }
 
@@ -254,6 +313,7 @@ export function compileDesignDocument(
       warnings: [],
       skipped: false,
       bounds: null,
+      emptyRegions: 0,
     };
     layerResults.push(result);
 
@@ -263,16 +323,17 @@ export function compileDesignDocument(
     }
 
     const settings = layerSettings(document, layer);
+    const needle = pattern.lastPosition;
     let colorRuns: ColorRun[] = [];
     switch (layer.kind) {
       case 'shape':
-        colorRuns = compileShapeLayer(layer, settings, result);
+        colorRuns = compileShapeLayer(layer, settings, result, needle);
         break;
       case 'text':
-        colorRuns = compileTextLayer(layer, settings, context, result);
+        colorRuns = compileTextLayer(layer, settings, context, result, needle);
         break;
       case 'image':
-        colorRuns = compileImageLayer(layer, settings, result);
+        colorRuns = compileImageLayer(layer, settings, result, needle);
         break;
       case 'stitch':
         colorRuns = compileStitchLayer(layer, result);
@@ -293,12 +354,12 @@ export function compileDesignDocument(
       // Consecutive layers in the same colour share one block: a colour change
       // between them would stop the machine to rethread the same spool.
       if (!previousThread || !threadsEqual(previousThread, entry.thread)) {
-        beginColorBlock(pattern, entry.thread);
+        beginColorBlock(pattern, entry.thread, { tie: true });
         previousThread = entry.thread;
       }
       for (const run of entry.runs) {
         if (run.length < 2) continue;
-        appendStitchPath(pattern, run, { autoTrimDistance });
+        appendStitchPath(pattern, run, { autoTrimDistance, tie: true });
         result.stitchCount += run.length;
         layerRuns.push(run);
         allRuns.push(run);
@@ -309,7 +370,7 @@ export function compileDesignDocument(
     for (const warning of result.warnings) warnings.push(`${layer.name}: ${warning}`);
   }
 
-  finishPattern(pattern);
+  finishPattern(pattern, { tie: true });
 
   const bounds = boundingBoxOfMany(allRuns);
   const hoopFit = validateHoopFit(bounds, document.hoop, document.hoopOrientation);
@@ -331,6 +392,7 @@ export function compileDesignDocument(
 
   return {
     pattern,
+    quality: assessQuality(pattern, layerResults, hoopFit, statistics.stitchCount),
     layers: layerResults,
     warnings,
     bounds,
@@ -339,6 +401,92 @@ export function compileDesignDocument(
     colorBlocks,
     estimatedMinutes,
   };
+}
+
+/** Large enough that a home machine is going to be at it for most of an hour. */
+const MANY_STITCHES = 30000;
+
+function plural(count: number, word: string): string {
+  return `${count.toLocaleString('en-US')} ${word}${count === 1 ? '' : 's'}`;
+}
+
+/** The pre-flight checklist shown before export. */
+export function assessQuality(
+  pattern: EmbPattern,
+  layers: readonly LayerCompileResult[],
+  hoopFit: HoopFit,
+  stitchCount: number,
+): StitchQuality {
+  let shortStitches = 0;
+  let longStitches = 0;
+  let longestStitch = 0;
+  let jumps = 0;
+  let trims = 0;
+  let previous: StitchPoint | null = null;
+  for (const stitch of pattern.stitches) {
+    if (stitch.command === StitchCommand.JUMP) jumps++;
+    if (stitch.command === StitchCommand.TRIM) trims++;
+    if (
+      stitch.command === StitchCommand.STITCH &&
+      previous &&
+      previous.command === StitchCommand.STITCH
+    ) {
+      const length = Math.hypot(stitch.x - previous.x, stitch.y - previous.y);
+      // Zero-length repeats are anchors, not stitches; normalize keeps them.
+      if (length > 0.5 && length < SHORT_STITCH_UNITS) shortStitches++;
+      if (length > LONG_STITCH_UNITS) longStitches++;
+      if (length > longestStitch) longestStitch = length;
+    }
+    previous = stitch;
+  }
+  const emptyLayers = layers.filter(
+    (layer) => layer.skipped && layer.warnings.length > 0 && layer.stitchCount === 0,
+  ).length;
+
+  const checks: QualityCheck[] = [];
+  if (stitchCount === 0) {
+    checks.push({ level: 'warn', title: 'Nothing to sew yet', detail: 'Add a shape, some text or a picture.' });
+  }
+  checks.push(
+    hoopFit.fits
+      ? { level: 'ok', title: 'Fits the hoop' }
+      : { level: 'warn', title: 'Too big for the hoop', detail: hoopFit.message },
+  );
+  checks.push(
+    longStitches === 0
+      ? { level: 'ok', title: 'No long, loose stitches' }
+      : {
+          level: 'warn',
+          title: `${plural(longStitches, 'stitch')} longer than ${unitsToMm(LONG_STITCH_UNITS)} mm`,
+          detail: 'Long stitches can snag. Switch that part to a fill, or make it narrower.',
+        },
+  );
+  checks.push(
+    shortStitches === 0
+      ? { level: 'ok', title: 'No tiny stitches' }
+      : {
+          level: 'warn',
+          title: `${plural(shortStitches, 'tiny stitch')} under ${unitsToMm(SHORT_STITCH_UNITS)} mm`,
+          detail: 'Very short stitches can cut the thread. Enlarge the smallest details.',
+        },
+  );
+  if (emptyLayers > 0) {
+    checks.push({
+      level: 'warn',
+      title: `${plural(emptyLayers, 'layer')} will not sew`,
+      detail: 'They are too small or too thin to stitch. Enlarge or delete them.',
+    });
+  }
+  if (stitchCount > MANY_STITCHES) {
+    checks.push({
+      level: 'warn',
+      title: `${plural(stitchCount, 'stitch')}: a long sew-out`,
+      detail: 'Fewer colours or a lighter density will shorten it.',
+    });
+  }
+  checks.push({ level: 'ok', title: `${plural(trims, 'trim')}, each one tied off` });
+
+  return { shortStitches, longStitches, longestStitch, jumps, trims, emptyLayers, checks };
 }
 
 /** Pulls the sewn points out of a pattern, for the preview renderer. */

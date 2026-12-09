@@ -67,8 +67,23 @@ export function generateRegionStitches(
   rings: readonly (readonly Point[])[],
   settings: StitchSettings,
   requested: StitchType = 'auto',
+  /** Where the needle is, so the first column starts near it. */
+  start?: Point,
 ): RegionStitchResult {
   const decision = chooseStitchType(rings, settings, requested);
+
+  // A hairline sewn as a bean around its outline puts six passes of thread on
+  // something under a millimetre wide. One bean down the middle is what a
+  // digitizer would do, so take the centre line when the skeleton gives one.
+  if (decision.type === 'bean' && requested === 'auto') {
+    const columns = regionToSatinColumns(rings, settings);
+    const runs: Point[][] = [];
+    for (const column of orderSatinColumns(columns ?? [], start)) {
+      const path = generateBeanStitch(column.center, settings, { closed: column.closed });
+      if (path.length >= 2) runs.push(path);
+    }
+    if (runs.length > 0) return { runs, type: 'bean', reason: `${decision.reason} — sewn down its centre` };
+  }
 
   if (decision.type === 'running' || decision.type === 'bean') {
     const runs: Point[][] = [];
@@ -90,7 +105,7 @@ export function generateRegionStitches(
     const columns = regionToSatinColumns(rings, settings);
     if (columns && columns.length > 0) {
       const runs: Point[][] = [];
-      for (const column of orderSatinColumns(columns)) {
+      for (const column of orderSatinColumns(columns, start)) {
         for (const run of generateColumnStitches(column, settings)) runs.push(run);
       }
       if (runs.length > 0) {

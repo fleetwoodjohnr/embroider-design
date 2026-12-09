@@ -12,6 +12,7 @@ import {
 } from './image-data.js';
 import { createMask, dilateMask, type Mask } from './mask-ops.js';
 import {
+  absorbBlendRibbons,
   absorbFringeComponents,
   alphaBackgroundMask,
   backgroundLikeIndices,
@@ -81,6 +82,14 @@ export interface AutoDigitizeOptions extends QuantizeOptions {
   simplifyPixelRatio?: number;
   /** Chaikin corner-cutting passes on every traced contour. Default 2; 0 keeps raw pixel steps. */
   contourSmoothing?: number;
+  /**
+   * Merge palette entries closer than this (`threadDistance`) *before*
+   * tracing, so near-identical colours come out as one layer. 0 or unset keeps
+   * every entry. Merging here rather than with `mergeSimilarColors` afterwards
+   * means the merged areas are traced as one shape: no seam overlap sewn twice,
+   * and no hole left where one of the pair sat inside the other.
+   */
+  mergeThreshold?: number;
 }
 
 export interface TracedColor {
@@ -161,6 +170,35 @@ function entriesConsumedBy(mask: Mask, indices: Uint8Array, paletteSize: number)
   return consumed;
 }
 
+/**
+ * Maps every palette entry to the entry that stands for it after merging:
+ * entries are visited most-used first, and each joins the first earlier
+ * representative within `threshold`, as `mergeSimilarColors` would.
+ */
+function mergePalette(
+  palette: readonly ThreadColor[],
+  indices: Uint8Array,
+  threshold: number,
+): Uint8Array {
+  const counts = new Array<number>(palette.length).fill(0);
+  for (let i = 0; i < indices.length; i++) counts[indices[i]]++;
+  const order = palette.map((_, index) => index).sort((a, b) => counts[b] - counts[a]);
+  const remap = new Uint8Array(palette.length);
+  const representatives: number[] = [];
+  for (const entry of order) {
+    const into = representatives.find(
+      (rep) => threadDistance(palette[rep], palette[entry]) < threshold,
+    );
+    if (into === undefined) {
+      representatives.push(entry);
+      remap[entry] = entry;
+    } else {
+      remap[entry] = into;
+    }
+  }
+  return remap;
+}
+
 function maskForIndex(
   indices: Uint8Array,
   target: number,
@@ -228,11 +266,23 @@ export function autoDigitizeImage(
   // the flood then reads a ribbon-free map. The radius rides the upscale so
   // the vote covers the same stretch of the original image; the cap keeps the
   // square window affordable at the slider's top end.
+  const remap =
+    (options.mergeThreshold ?? 0) > 0
+      ? mergePalette(quantized.palette, quantized.indices, options.mergeThreshold ?? 0)
+      : null;
+  const mergedAway = new Set<number>();
+  let source = quantized.indices;
+  if (remap) {
+    source = quantized.indices.map((index) => remap[index]);
+    remap.forEach((to, from) => {
+      if (to !== from) mergedAway.add(from);
+    });
+  }
   const smoothing = Math.min(6, (options.morphology ?? 1) * upscale);
   let indices =
     smoothing > 0
-      ? smoothIndexMap(quantized.indices, working.width, working.height, paletteSize, smoothing)
-      : Uint8Array.from(quantized.indices);
+      ? smoothIndexMap(source, working.width, working.height, paletteSize, smoothing)
+      : Uint8Array.from(source);
 
   // The background is what the image declares through its alpha, or what the
   // border flood reaches — never a palette entry deleted wholesale. An icon's
@@ -250,8 +300,11 @@ export function autoDigitizeImage(
       groundEntries = entriesConsumedBy(background, indices, paletteSize);
     } else {
       const [r, g, b] = borderColor(working);
-      backgroundIndex = nearestPaletteIndex(quantized.palette, r, g, b);
-      const like = backgroundLikeIndices(quantized.palette, [r, g, b]);
+      const toEntry = (index: number): number => (remap ? remap[index] : index);
+      backgroundIndex = toEntry(nearestPaletteIndex(quantized.palette, r, g, b));
+      const like = new Set(
+        [...backgroundLikeIndices(quantized.palette, [r, g, b])].map(toEntry),
+      );
       like.add(backgroundIndex);
       groundEntries = like;
       const flooded = floodBackgroundMask(indices, working.width, working.height, like);
@@ -269,6 +322,12 @@ export function autoDigitizeImage(
       for (const entry of fringe.absorbed) groundEntries.add(entry);
     }
   }
+
+  // Blend strips between two colours go to those colours before the size
+  // filter runs, so what is left of them can still be judged on its own.
+  indices = absorbBlendRibbons(indices, working.width, working.height, quantized.palette, background, {
+    maxThickness: FRINGE_MAX_THICKNESS * upscale,
+  }).indices;
 
   const reassigned = reassignSmallComponents(
     indices,
@@ -295,10 +354,11 @@ export function autoDigitizeImage(
   for (let index = 0; index < paletteSize; index++) {
     const color = quantized.palette[index];
     if (pixelCounts[index] === 0) {
-      // An entry the flood consumed is the ground doing its job. An entry that
+      // An entry the flood consumed is the ground doing its job, and one merged
+      // into a near-identical colour lives on in that colour. An entry that
       // melted away in smoothing or reassignment was a colour too small to
       // keep, and the caller deserves to hear about it.
-      if (!groundEntries.has(index)) droppedColors.push(color);
+      if (!groundEntries.has(index) && !mergedAway.has(index)) droppedColors.push(color);
       continue;
     }
 

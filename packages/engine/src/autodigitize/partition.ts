@@ -493,3 +493,127 @@ export function reassignSmallComponents(
 
   return { indices: out, background: ground };
 }
+
+export interface BlendRibbonOptions {
+  /** Pixels per boundary pixel above which a component is a shape, not a ribbon. */
+  maxThickness: number;
+}
+
+/** The weaker neighbour must hold this share of the stronger one's contact. */
+const RIBBON_SECOND_SIDE = 0.25;
+/** How far off the straight line between two colours a blend may sit, as a share of their distance. */
+const BLEND_TOLERANCE = 0.2;
+
+/**
+ * Where `colour` sits on the straight RGB line from `a` to `b` (0 at `a`, 1 at
+ * `b`), or null when it is not a mix of the two. Anti-aliasing mixes the two
+ * colours linearly, so a blend lies on that line; black between red and blue
+ * is nowhere near it, however close it is to each.
+ */
+function blendPosition(colour: ThreadColor, a: ThreadColor, b: ThreadColor): number | null {
+  const ab = [b.r - a.r, b.g - a.g, b.b - a.b];
+  const ac = [colour.r - a.r, colour.g - a.g, colour.b - a.b];
+  const span2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+  if (span2 === 0) return null;
+  const t = (ac[0] * ab[0] + ac[1] * ab[1] + ac[2] * ab[2]) / span2;
+  if (t <= 0.05 || t >= 0.95) return null;
+  const off = Math.hypot(ac[0] - t * ab[0], ac[1] - t * ab[1], ac[2] - t * ab[2]);
+  return off <= BLEND_TOLERANCE * Math.sqrt(span2) ? t : null;
+}
+
+/**
+ * Gives the anti-alias ribbons *between two colours* to the colours they blend.
+ *
+ * `absorbFringeComponents` handles the ribbon between artwork and the ground.
+ * The same thing happens inside the artwork: where red meets blue, quantizing
+ * the blended pixels can produce a thin purple strip of its own, which would
+ * be traced as a sliver, stitched as a hairline in a thread nobody chose, and
+ * cost a colour change. A same-index 8-connected component goes when all hold:
+ * it is thin (`maxThickness`), it touches two colours substantially, and its
+ * own colour is a mix of theirs (`blendPosition`). A keyline between two
+ * colours is not a mix of them, fails that last test and stays.
+ *
+ * Returns a new index map; the input is not modified.
+ */
+export function absorbBlendRibbons(
+  indices: Uint8Array,
+  width: number,
+  height: number,
+  palette: readonly ThreadColor[],
+  background: Mask,
+  options: BlendRibbonOptions,
+): { indices: Uint8Array; changed: number } {
+  const out = Uint8Array.from(indices);
+  const size = width * height;
+  const labels = new Int32Array(size).fill(-1);
+  const stack = new Int32Array(size);
+  const members: number[] = [];
+  const votes = new Int32Array(palette.length);
+  let changed = 0;
+
+  for (let start = 0; start < size; start++) {
+    if (background.data[start] !== 0 || labels[start] !== -1) continue;
+    const own = indices[start];
+    members.length = 0;
+    votes.fill(0);
+    let boundary = 0;
+    let top = 0;
+    stack[top++] = start;
+    labels[start] = start;
+    while (top > 0) {
+      const at = stack[--top];
+      members.push(at);
+      const y = (at / width) | 0;
+      const x = at - y * width;
+      let onBoundary = false;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) {
+            onBoundary = true;
+            continue;
+          }
+          const neighbour = ny * width + nx;
+          if (background.data[neighbour] !== 0) {
+            onBoundary = true;
+            continue;
+          }
+          if (indices[neighbour] !== own) {
+            onBoundary = true;
+            votes[indices[neighbour]]++;
+            continue;
+          }
+          if (labels[neighbour] === -1) {
+            labels[neighbour] = start;
+            stack[top++] = neighbour;
+          }
+        }
+      }
+      if (onBoundary) boundary++;
+    }
+
+    if (boundary === 0 || members.length / boundary > options.maxThickness) continue;
+    let first = -1;
+    let second = -1;
+    for (let index = 0; index < votes.length; index++) {
+      if (votes[index] === 0) continue;
+      if (first < 0 || votes[index] > votes[first]) {
+        second = first;
+        first = index;
+      } else if (second < 0 || votes[index] > votes[second]) {
+        second = index;
+      }
+    }
+    if (first < 0 || second < 0 || votes[second] < votes[first] * RIBBON_SECOND_SIDE) continue;
+
+    const t = blendPosition(palette[own], palette[first], palette[second]);
+    if (t === null) continue;
+
+    const target = t <= 0.5 ? first : second;
+    for (const at of members) out[at] = target;
+    changed++;
+  }
+  return { indices: out, changed };
+}
