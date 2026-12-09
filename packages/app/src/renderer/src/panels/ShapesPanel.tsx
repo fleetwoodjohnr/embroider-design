@@ -101,8 +101,18 @@ function drawShapeThumbnail(canvas: HTMLCanvasElement, shape: LibraryShape): voi
 
 function ShapeThumbnail({ shape }: { shape: LibraryShape }): JSX.Element {
   const ref = useRef<HTMLCanvasElement | null>(null);
+  // Drawn when scrolled into view: with the traced icons, drawing all 347 at
+  // once held up the "All" tab for 0.4 s.
   useEffect(() => {
-    if (ref.current) drawShapeThumbnail(ref.current, shape);
+    const canvas = ref.current;
+    if (!canvas) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      drawShapeThumbnail(canvas, shape);
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
   }, [shape]);
   return (
     <canvas
