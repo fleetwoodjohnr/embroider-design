@@ -81,7 +81,7 @@ export function resolveTraceProfile(
   context: ImageTraceContext,
 ): ResolvedTraceProfile {
   const maxColors =
-    profile === 'maximum-detail' ? (context === 'design' ? 12 : 8) : 8;
+    profile === 'maximum-detail' ? (context === 'design' ? 12 : 8) : context === 'design' ? 6 : 8;
   return { profile, colors: maxColors, maxColors, ...PROFILE_SETTINGS[profile] };
 }
 
