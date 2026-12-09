@@ -39,6 +39,12 @@ export interface ShapeFromImageOptions {
   smoothing?: number;
   /** Collapse colours no thread could tell apart. On by default. */
   mergeSimilar?: boolean;
+  /**
+   * How far apart two colours may be and still merge, overriding
+   * `mergeSimilar`'s 40. Higher folds the shades of one shaded surface, a
+   * dog's coat, into a single thread.
+   */
+  mergeThreshold?: number;
   /** The user's grouping for this shape. */
   collection?: string;
   keywords?: string[];
@@ -117,7 +123,7 @@ export function libraryShapeFromImage(
     contourSmoothing: profile.contourSmoothing,
     simplifyPixelRatio: profile.simplifyPixelRatio,
     minRegionAreaMm2: ((options.profile ? profile.minFeatureUnits : MIN_FEATURE_UNITS) / 10) ** 2,
-    mergeThreshold: (options.mergeSimilar ?? profile.mergeSimilar) ? 40 : 0,
+    mergeThreshold: options.mergeThreshold ?? ((options.mergeSimilar ?? profile.mergeSimilar) ? 40 : 0),
   });
   if (traced.colors.length === 0) return null;
 

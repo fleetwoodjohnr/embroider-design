@@ -181,6 +181,18 @@ describe('libraryShapeFromImage', () => {
     expect(shape?.parts.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('folds the shades of one surface into one thread when asked', () => {
+    // A lit side and a shadowed side of the same coat, about 60 apart.
+    const image = page(200, 200);
+    for (let y = 40; y < 160; y++) {
+      for (let x = 40; x < 160; x++) setPixel(image, x, y, x < 100 ? PALE : [205, 150, 80]);
+    }
+    const count = (options: { mergeThreshold?: number }): number =>
+      libraryShapeFromImage(image, { name: 'Coat', colors: 3, ...options })?.parts.length ?? 0;
+    expect(count({})).toBe(2);
+    expect(count({ mergeThreshold: 80 })).toBe(1);
+  });
+
   it('returns null for a blank image rather than an empty shape', () => {
     expect(libraryShapeFromImage(page(60, 60), { name: 'Nothing' })).toBeNull();
   });
