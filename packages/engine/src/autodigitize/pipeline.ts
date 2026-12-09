@@ -361,7 +361,9 @@ export function autoDigitizeImage(
   let groundEntries: Set<number> = new Set<number>();
   let background = createMask(working.width, working.height);
   if (removeBackground) {
-    const alphaGround = transparent ? alphaBackgroundMask(fitted) : null;
+    const alphaGround = transparent
+      ? alphaBackgroundMask(fitted, 128, 250, Math.ceil(FRINGE_MAX_THICKNESS * upscale))
+      : null;
     if (alphaGround && maskShare(alphaGround) >= MIN_ALPHA_GROUND_SHARE) {
       // Trust the alpha channel and skip the border-colour heuristic
       // entirely: a white subject on a transparent page must survive.

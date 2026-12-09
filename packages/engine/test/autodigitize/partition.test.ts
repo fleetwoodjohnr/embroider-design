@@ -123,6 +123,17 @@ describe('alphaBackgroundMask', () => {
     expect(countMask(alphaBackgroundMask(image))).toBe(0);
   });
 
+  it('takes only the rim of a shape that is slightly translucent throughout', () => {
+    // Generated artwork often has no fully opaque pixel inside a leaf: alpha
+    // 230 all the way across. Growing through all of it deleted whole leaves;
+    // only the outermost pixels are the anti-aliased rind.
+    const image = createRgbaImage(12, 1);
+    const alphas = [0, 230, 230, 230, 230, 230, 230, 230, 230, 230, 230, 0];
+    for (let x = 0; x < 12; x++) setPixel(image, x, 0, [90, 140, 80], alphas[x]);
+    const mask = alphaBackgroundMask(image, 128, 250, 2);
+    expect(Array.from(mask.data)).toEqual([1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1]);
+  });
+
   it('counts an enclosed transparent pocket as background', () => {
     // Unlike the border flood, transparency inside the artwork is still "no
     // pixels here" — the author wants fabric, not thread.

@@ -99,11 +99,16 @@ export function floodBackgroundMask(
  * artwork on a transparent page — is untouchable. Unlike the border flood, an
  * *enclosed* transparent hole counts as background too: the author put no
  * pixels there, so no thread belongs there.
+ *
+ * The growth stops `maxFringeDepth` pixels in. A rind is a pixel or two wide;
+ * generated artwork is often translucent all the way through (a leaf at alpha
+ * 230), and unbounded growth deleted such shapes whole.
  */
 export function alphaBackgroundMask(
   image: RgbaImage,
   opaqueAlpha = 128,
   fringeAlpha = 250,
+  maxFringeDepth = Infinity,
 ): Mask {
   const { width, height } = image;
   const mask = createMask(width, height);
@@ -111,6 +116,7 @@ export function alphaBackgroundMask(
   if (size === 0) return mask;
 
   const queue = new Int32Array(size);
+  const depth = new Float64Array(size);
   let head = 0;
   let tail = 0;
   for (let i = 0; i < size; i++) {
@@ -120,13 +126,17 @@ export function alphaBackgroundMask(
     }
   }
 
+  let reached = 0;
   const grow = (index: number): void => {
     if (mask.data[index] !== 0 || image.data[index * 4 + 3] >= fringeAlpha) return;
     mask.data[index] = 1;
+    depth[index] = reached + 1;
     queue[tail++] = index;
   };
   while (head < tail) {
     const index = queue[head++];
+    reached = depth[index];
+    if (reached >= maxFringeDepth) continue;
     const y = (index / width) | 0;
     const x = index - y * width;
     if (x > 0) grow(index - 1);
