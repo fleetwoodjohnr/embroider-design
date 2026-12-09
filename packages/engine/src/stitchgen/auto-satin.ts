@@ -1,3 +1,4 @@
+import { pointInPolygon } from '../geometry/path.js';
 import { distance, type Point } from '../geometry/point.js';
 import { generateRunningStitch } from './running-stitch.js';
 import { generateSatinFromCenterline, type SatinRails } from './satin-column.js';
@@ -39,6 +40,12 @@ const DEFAULT_WIDTH_CLAMP = 1.6;
 const DEFAULT_MIN_LENGTH_RATIO = 0.75;
 /** Below this, a shape is a blob with no stroke direction — fill it instead. */
 const BLOB_LENGTH_RATIO = 1.5;
+/**
+ * A column that turns more than this within one stroke-width of a point is
+ * cut there. A smooth curve of radius 1.6 strokes or more turns less, so
+ * lettering keeps its flowing columns; a right-angle bend turns about 90°.
+ */
+const CORNER_TURN = (70 * Math.PI) / 180;
 /** Underlay zigzag never shrinks a column to less than this share of its width. */
 const MIN_UNDERLAY_WIDTH_SHARE = 0.3;
 
@@ -195,6 +202,119 @@ export function generateColumnUnderlay(
   return runs;
 }
 
+function angleBetween(a: Point, b: Point): number {
+  return Math.acos(Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y)));
+}
+
+function towards(from: Point, direction: Point, length: number): Point {
+  return { x: from.x + direction.x * length, y: from.y + direction.y * length };
+}
+
+function openSpec(center: Point[], halfWidths: number[]): SatinColumnSpec | null {
+  if (center.length < 2) return null;
+  return { center, halfWidths, closed: false, rails: railsFromCenterline(center, halfWidths, false) };
+}
+
+/** Where two lines meet, or null when they are near parallel. */
+function intersect(p: Point, u: Point, q: Point, v: Point): Point | null {
+  const cross = u.x * v.y - u.y * v.x;
+  if (Math.abs(cross) < 1e-6) return null;
+  const t = ((q.x - p.x) * v.y - (q.y - p.y) * v.x) / cross;
+  return towards(p, u, t);
+}
+
+/**
+ * Cuts a column into separate columns at each sharp corner.
+ *
+ * Bending one column round a corner swings its rungs through the turn: on the
+ * inside of the bend they cross one another and pile thread into a hairy fan,
+ * and the outside corner is left bare. A digitizer stops the stroke at the
+ * corner instead and starts a new one, which is what this does. The first
+ * column runs straight on to the far wall of the corner; the second starts
+ * where the first column's side ends, so the corner is covered once.
+ *
+ * Closed loops are left whole, and so is a corner whose straightened ends
+ * would leave the region — a curl, say, rather than a corner.
+ */
+export function splitColumnAtCorners(
+  spec: SatinColumnSpec,
+  /** Whether a point is inside the region, so a cut never reaches outside it. */
+  inside: (point: Point) => boolean = () => true,
+): SatinColumnSpec[] {
+  // ponytail: open columns only; a satin square outline still fans at its
+  // corners. Rotate the loop to start at a corner and split it the same way.
+  if (spec.closed || spec.center.length < 3) return [spec];
+  const { center, halfWidths } = spec;
+  const along: number[] = [0];
+  for (let i = 1; i < center.length; i++) along.push(along[i - 1] + distance(center[i - 1], center[i]));
+  const total = along[along.length - 1];
+
+  const pointAt = (s: number): Point => {
+    const clamped = Math.max(0, Math.min(total, s));
+    let k = 1;
+    while (k < along.length - 1 && along[k] < clamped) k++;
+    const span = along[k] - along[k - 1];
+    const t = span > 1e-9 ? (clamped - along[k - 1]) / span : 0;
+    return {
+      x: center[k - 1].x + (center[k].x - center[k - 1].x) * t,
+      y: center[k - 1].y + (center[k].y - center[k - 1].y) * t,
+    };
+  };
+  // The direction of the stroke over half a width either side of `s`: long
+  // enough to ignore the skeleton's pixel steps, short enough to stay on one arm.
+  const heading = (s: number, reach: number): Point | null =>
+    unit(pointAt(s - reach / 2), pointAt(s + reach / 2), 1);
+
+  // The skeleton rounds a corner off over most of a stroke-width, so compare
+  // the arms either side of it rather than chords through its apex.
+  let best = -1;
+  let bestTurn = CORNER_TURN;
+  for (let i = 1; i < center.length - 1; i++) {
+    const reach = halfWidths[i];
+    if (along[i] < reach * 1.5 || total - along[i] < reach * 1.5) continue;
+    if (best >= 0 && along[i] - along[best] > reach * 2) break;
+    const incoming = heading(along[i] - reach, reach);
+    const outgoing = heading(along[i] + reach, reach);
+    if (!incoming || !outgoing) continue;
+    const turn = angleBetween(incoming, outgoing);
+    if (turn > bestTurn) {
+      best = i;
+      bestTurn = turn;
+    }
+  }
+  if (best < 0) return [spec];
+
+  const reach = halfWidths[best];
+  let first = best;
+  while (first > 0 && along[best] - along[first] < reach) first--;
+  let last = best;
+  while (last < center.length - 1 && along[last] - along[best] < reach) last++;
+  const incoming = heading(along[first], reach);
+  const outgoing = heading(along[last], reach);
+  if (!incoming || !outgoing) return [spec];
+  // The arms' own centrelines meet at the corner's true apex, outside the
+  // skeleton's rounded-off path.
+  const apex = intersect(center[first], incoming, center[last], outgoing) ?? center[best];
+  const widthIn = halfWidths[first];
+  const widthOut = halfWidths[last];
+  // Short of the walls themselves, which a point exactly on may or may not count.
+  if (!inside(towards(apex, incoming, widthOut * 0.8)) || !inside(towards(apex, outgoing, widthIn * 0.8))) {
+    return [spec];
+  }
+
+  // Into the corner and straight on to its far wall.
+  const head = openSpec(
+    [...center.slice(0, first + 1), towards(apex, incoming, widthOut)],
+    [...halfWidths.slice(0, first + 1), widthIn],
+  );
+  // Out of it, starting where the first column's side ends.
+  const tail = openSpec(
+    [towards(apex, outgoing, widthIn), ...center.slice(last)],
+    [widthOut, ...halfWidths.slice(last)],
+  );
+  return [...(head ? [head] : []), ...(tail ? splitColumnAtCorners(tail, inside) : [])];
+}
+
 /** Underlay plus the visible satin pass, in stitching order. */
 export function generateColumnStitches(
   spec: SatinColumnSpec,
@@ -283,6 +403,8 @@ export function regionToSatinColumns(
   if (typical <= 0) return [];
   if (skeletonLength(branches) < typical * 2 * BLOB_LENGTH_RATIO) return [];
 
+  const inside = (point: Point): boolean =>
+    pointInPolygon(point, rings[0]) && !rings.slice(1).some((hole) => pointInPolygon(point, hole));
   const widthLimit = typical * (options.widthClamp ?? DEFAULT_WIDTH_CLAMP);
   const minLength = typical * 2 * (options.minLengthRatio ?? DEFAULT_MIN_LENGTH_RATIO);
   const columns: SatinColumnSpec[] = [];
@@ -291,7 +413,7 @@ export function regionToSatinColumns(
     // where the adjoining strokes already cover.
     if (!branch.closed && pathLength(branch.points) < minLength) continue;
     const spec = branchToColumnSpec(branch, widthLimit);
-    if (spec) columns.push(spec);
+    if (spec) columns.push(...splitColumnAtCorners(spec, inside));
   }
   return columns;
 }

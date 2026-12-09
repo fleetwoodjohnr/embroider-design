@@ -386,4 +386,67 @@ describe('generateRegionStitches', () => {
   it('produces nothing for a degenerate region instead of throwing', () => {
     expect(() => generateRegionStitches([[{ x: 0, y: 0 }]], SETTINGS)).not.toThrow();
   });
+  /*
+   * A column bent round a sharp corner swings its rungs through the turn; on
+   * the inside they cross one another and pile thread into a hairy fan. A
+   * digitizer stops the column at the corner and starts a new one.
+   */
+  describe('a satin ribbon with a right-angle bend', () => {
+    const crossings = (run: readonly Point[]): number => {
+      const side = (p: Point, q: Point, r: Point): number =>
+        Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+      let count = 0;
+      for (let i = 0; i + 3 < run.length; i += 2) {
+        const [a, b, c, d] = [run[i], run[i + 1], run[i + 2], run[i + 3]];
+        if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) count++;
+      }
+      return count;
+    };
+    const distanceToSegment = (p: Point, a: Point, b: Point): number => {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const length = dx * dx + dy * dy;
+      const t = length === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length));
+      return distance(p, { x: a.x + t * dx, y: a.y + t * dy });
+    };
+
+    for (const width of [30, 50]) {
+      const ell: Point[] = [
+        { x: 0, y: 0 },
+        { x: width, y: 0 },
+        { x: width, y: 200 },
+        { x: 250, y: 200 },
+        { x: 250, y: 200 + width },
+        { x: 0, y: 200 + width },
+      ];
+
+      it(`sews a ${width / 10} mm bend without rungs crossing, as cleanly as a curve`, () => {
+        const result = generateRegionStitches([ell], SETTINGS, 'satin');
+        expect(result.type).toBe('satin');
+        // The visible passes are the long zigzags; underlay is a few stitches.
+        const satin = result.runs.filter((run) => run.length > 20);
+        expect(satin.length).toBeGreaterThan(0);
+        for (const run of satin) expect(crossings(run)).toBeLessThanOrEqual(1);
+      });
+
+      it(`leaves no gap at a ${width / 10} mm corner`, () => {
+        const result = generateRegionStitches([ell], SETTINGS, 'satin');
+        const satin = result.runs.filter((run) => run.length > 20);
+        const gaps: Point[] = [];
+        // Sample the corner square and the ribbon either side of it.
+        for (let x = 2; x < width + 40; x += 4) {
+          for (let y = 160; y < 200 + width - 2; y += 4) {
+            const p = { x, y };
+            if (!pointInPolygon(p, ell)) continue;
+            let nearest = Infinity;
+            for (const run of satin) {
+              for (let i = 1; i < run.length; i++) nearest = Math.min(nearest, distanceToSegment(p, run[i - 1], run[i]));
+            }
+            if (nearest > SETTINGS.satinDensity * 2) gaps.push(p);
+          }
+        }
+        expect(gaps).toEqual([]);
+      });
+    }
+  });
 });

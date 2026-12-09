@@ -90,7 +90,9 @@ export const DEFAULT_STITCH_SETTINGS: StitchSettings = Object.freeze({
 
   satinDensity: mmToUnits(0.4),
   minSatinWidth: mmToUnits(0.8),
-  maxSatinWidth: mmToUnits(10),
+  // Satin stitches much over 7 mm lie loose, catch and look hairy where a
+  // column bends; digitizers switch to a fill before about 8 mm. Was 10 mm.
+  maxSatinWidth: mmToUnits(7),
 
   pullCompensation: mmToUnits(0.2),
   beanRepeats: 3,
