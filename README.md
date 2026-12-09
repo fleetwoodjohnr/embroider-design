@@ -41,6 +41,12 @@ a design or a machine file straight onto the window.
 
 ![The start screen: turn a picture into stitches, add a shape, add lettering, or open a design](docs/screenshots/start.png)
 
+For a shape, open **Shapes** on the left, pick a category or search, click a
+shape, then click in the hoop (or drag to size it). There are 347, including
+120 thread-textured miniatures: dogs, pets, holidays and occasions.
+
+![The Shapes panel on Pets, showing the traced dog miniatures](docs/screenshots/shapes.png)
+
 ### 2. Turn a picture into stitches
 
 Choose a PNG, JPG, SVG, WebP, BMP or GIF and say how wide it should be on the
@@ -101,9 +107,11 @@ Press **?** or **F1** in the app for every keyboard shortcut.
 - **Clean stitch-outs**: every thread end is tied in and tied off, pieces are
   sewn in the nearest order, satin columns continue from where their underlay
   stopped, and no stitch is longer than the machine allows.
-- **227 shapes and icons**: drawing shapes plus themed icons for Halloween,
+- **347 shapes and icons**: drawing shapes plus themed icons for Halloween,
   Christmas, Valentine's, weddings, Easter, Thanksgiving, the 4th of July,
-  birthdays, summer, school, pets, boats, nature and Jewish holidays. Multi-part
+  birthdays, summer, school, pets, boats, nature and Jewish holidays, plus 120
+  thread-textured miniatures from The Laine Store: dogs and small pets, holiday,
+  seasonal and occasion minis, and a Celebrations & milestones group. Multi-part
   icons arrive grouped, coloured and in sewing order.
 - **Lettering** with 28 bundled typefaces, every installed font, curved and
   circular text, and a satin-width check at your chosen size.

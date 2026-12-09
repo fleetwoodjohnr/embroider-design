@@ -102,6 +102,13 @@ void app.whenReady().then(async () => {
     await waitFor(`document.querySelector('.status-chip') !== null`, 'the stitches');
     await shoot('design');
 
+    // The shape library on Pets, scrolled to the traced Laine Store dogs.
+    await click('.rail-button', 'Shapes');
+    await click('.chip', 'Pets');
+    await run(`[...document.querySelectorAll('.shape-card')].find((el) => el.textContent.includes('Golden retriever'))?.scrollIntoView({ block: 'start' })`);
+    await shoot('shapes');
+    await click('.drawer .icon-button[aria-label="Close"]');
+
     // Lettering underneath, in a bold face if this machine has one.
     await click('.rail-button', 'Text');
     await waitFor(`!document.body.textContent.includes('Looking for fonts')`, 'the font scan', 180000);

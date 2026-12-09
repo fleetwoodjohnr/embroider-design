@@ -117,7 +117,27 @@ void app.whenReady().then(async () => {
       await waitFor(`[...document.querySelectorAll('.shape-name')].some((el) => el.textContent === 'Renamed cactus')`, 'the new name'),
       'Rename renames a saved shape',
     );
+
+    // A traced Laine Store icon is found by search, placed, and stitched.
+    await run(`document.querySelector('.shape-search').focus()`);
+    for (const char of 'golden retriever') contents.sendInputEvent({ type: 'char', keyCode: char });
+    check(
+      await waitFor(`[...document.querySelectorAll('.shape-name')].some((el) => el.textContent === 'Golden retriever standing')`, 'the golden retriever'),
+      'search finds a Laine Store icon',
+    );
+    await click('.shape-card', 'Golden retriever standing');
     await click('.drawer .icon-button[aria-label="Close"]');
+    const unplaced = await layerCount();
+    const spot = await run(`(() => {
+      const box = document.querySelector('.design-canvas').getBoundingClientRect();
+      return { x: Math.round(box.left + box.width * 0.4), y: Math.round(box.top + box.height * 0.4) };
+    })()`);
+    contents.sendInputEvent({ type: 'mouseDown', x: spot.x, y: spot.y, button: 'left', clickCount: 1 });
+    contents.sendInputEvent({ type: 'mouseUp', x: spot.x, y: spot.y, button: 'left', clickCount: 1 });
+    check(
+      await waitFor(`document.querySelector('.status-bar').textContent !== ${JSON.stringify(unplaced)}`, 'the placed icon'),
+      'a placed Laine Store icon adds stitches',
+    );
 
     // Export a PES, then read it back in.
     const before = await layerCount();

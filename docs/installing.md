@@ -95,7 +95,7 @@ The app opens on an empty hoop with four big choices:
    or drag one onto the window. Set how wide it should be on the fabric, and the
    app picks the thread colours, removes the background and shows you the real
    stitches before you add anything. **Add to design** puts it in the hoop.
-2. **Add a shape or icon.** 227 shapes and themed icons. Click one, then click
+2. **Add a shape or icon.** 347 shapes and themed icons. Click one, then click
    the hoop to drop it, or drag to set its size.
 3. **Add lettering.** Type your words in the panel on the right, then pick a
    font and size.
@@ -120,9 +120,13 @@ Press **?** or **F1** at any time for the keyboard shortcuts.
 
 ## Shapes and icons
 
-There are 227 of them: 86 precise drawing shapes plus 141 themed icons for
+There are 347 of them: 86 precise drawing shapes plus 261 themed icons for
 Halloween, Christmas, Valentine's, weddings, Easter, Thanksgiving, the 4th of
-July, birthdays, summer, school, pets, boats, nature and Jewish holidays.
+July, birthdays, summer, school, pets, boats, nature and Jewish holidays. 120
+of the icons are traced miniatures from The Laine Store: dogs and small pets,
+holiday, seasonal and occasion minis, and a Celebrations & milestones group for
+New Year, Diwali, a new baby, a retirement and more. Search "laine" to see them
+all.
 
 Icons made of several pieces — a snowman is body, hat, face, buttons, arms and
 a carrot nose — arrive as a **group**, already coloured and in a sensible

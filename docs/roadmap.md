@@ -20,8 +20,9 @@ here so the list below is only about work that genuinely remains.
   Releases, checking every 30 minutes. See `docs/releasing.md`.
 - **Additional hoop presets** — 4x4, 5x7, 6x10, 8x8 and a 2x2 small-item hoop,
   with portrait/landscape orientation and a per-edge overflow report.
-- **Shape and icon library** — 202 entries in `packages/engine/src/library/`,
-  authored as SVG path data and validated as a whole by the test suite.
+- **Shape and icon library** — 347 entries in `packages/engine/src/library/`:
+  227 authored as SVG path data, and 120 traced from The Laine Store's artwork
+  by `packages/app/scripts/trace-laine.mjs`. All validated by the test suite.
   Multi-part icons instantiate as a group.
 - **Bundled typefaces** — 28 open-licence faces, cursive-heavy, alongside the
   machine's own fonts, with PANOSE-based category filtering in the picker.
