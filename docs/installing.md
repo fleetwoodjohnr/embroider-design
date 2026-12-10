@@ -48,8 +48,13 @@ your Downloads folder:
 
 ```bash
 sudo dnf install ./embroider-design-*.x86_64.rpm      # Fedora, RHEL
-sudo zypper install ./embroider-design-*.x86_64.rpm   # openSUSE
+sudo zypper install --allow-unsigned-rpm ./embroider-design-*.x86_64.rpm   # openSUSE
 ```
+
+If an older download is in the same folder, the `*` matches both and the install
+stops with *"conflicting requests"*. Type the new file's name instead: type
+`./embroider-design-` and press <kbd>Tab</kbd> to complete it. Keep the `./`,
+with no space after it, or the package manager searches online for the name.
 
 ### Ubuntu, Debian, Linux Mint, Pop!_OS: the `.deb`
 
@@ -232,6 +237,7 @@ Uninstalling does not delete your designs, exported files or settings.
 | Windows installer | **Settings ▸ Apps ▸ Installed apps ▸ Embroider Design ▸ Uninstall** |
 | `.rpm` | `sudo dnf remove embroider-design` |
 | `.deb` | `sudo apt remove embroider-design` |
+| | Leaving 0.8.2 or earlier, the `.rpm` may report once that a `%postun` scriptlet failed, on update or removal. It is harmless; `rpm -q embroider-design` shows what is installed. |
 | AppImage | Delete the file |
 
 ## If something goes wrong

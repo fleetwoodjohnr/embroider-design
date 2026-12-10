@@ -20,7 +20,8 @@ Download from the
 | **Ubuntu**, Debian, Mint, Pop!_OS | `embroider-design_<version>_amd64.deb` | `sudo apt install ./embroider-design_*_amd64.deb` |
 | **Any Linux** | `Embroider-Design-<version>-x86_64.AppImage` | `chmod +x Embroider-Design-*.AppImage` then run it |
 
-Then start **Embroider Design** from your Start menu or applications menu.
+If you have an older download in the same folder, replace the `*` with the new
+version number. Then start **Embroider Design** from your Start menu or applications menu.
 
 The Windows app and the AppImage update themselves: they check for a new
 version every 30 minutes, download it in the background, and ask before

@@ -96,11 +96,28 @@ deb:
     - libatspi2.0-0
     - libuuid1
     - libsecret-1-0
-    - libasound2
+    # The real package first: on a bare Ubuntu 24.04, apt satisfies the virtual
+    # "libasound2" with an OSS shim the app crashes against.
+    - libasound2t64 | libasound2
+  afterRemove: resources/linux/after-remove.sh
   artifactName: embroider-design_${version}_${arch}.${ext}
 rpm:
   packageName: embroider-design
   artifactName: embroider-design-${version}.${arch}.${ext}
+  # Libraries, not package names: Fedora and openSUSE name the packages
+  # differently, and electron-builder's own list does not install on openSUSE.
+  depends:
+    - libgtk-3.so.0()(64bit)
+    - libnotify.so.4()(64bit)
+    - libnss3.so()(64bit)
+    - libXss.so.1()(64bit)
+    - libXtst.so.6()(64bit)
+    - libatspi.so.0()(64bit)
+    - libuuid.so.1()(64bit)
+    - libasound.so.2()(64bit)
+    - libgbm.so.1()(64bit)
+    - xdg-utils
+  afterRemove: resources/linux/after-remove.sh
 appImage:
   artifactName: Embroider-Design-${version}-${arch}.${ext}
 nsis:
