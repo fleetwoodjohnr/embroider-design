@@ -1,39 +1,22 @@
-# Embroider Design 0.8.2
+# Embroider Design 0.8.3
 
-120 new icons, and fixes for the flaws 0.8.1 shipped with.
-
-**New icons**
-- 120 traced miniatures from The Laine Store: 24 dogs, 16 other pets (cats,
-  rabbits, a pony, a budgie and more), and 80 holiday, seasonal and occasion
-  minis. 347 shapes and icons in all.
-- A new Celebrations & milestones group, for New Year, Diwali, Lunar New Year,
-  Eid, a new baby, a new home, a retirement and the like. Christmas is now
-  Christmas & winter.
-- Search finds them by name, by occasion, and by "laine".
-
-**Better pictures to stitches**
-- Thin parts of a transparent picture are kept: stems, bows, leaves, legs and
-  drops. Pictures that are slightly see-through all over lost whole parts.
-- A picture saved as a shape can now use up to 8 thread colours, not 5, so a
-  small accent such as a blue bow keeps its own thread.
-
-**Cleaner stitch-outs**
-- Satin no longer fans out at sharp bends: the column is split at the corner,
-  and the pieces overlap to cover it.
-- Satin no longer sews past the edge of a shape where a column ends at a
-  slant against it.
-- Automatic satin is capped at 7 mm. Wider parts sew as fill, which lies flat
-  where long satin stitches would be loose and catch. Designs made in 0.8.1
-  that relied on the old 10 mm default restitch with the new cap when opened.
+Install and uninstall fixes for the Linux packages. The app itself is unchanged.
 
 **Fixes**
-- The hoop is centred in the stitches view, not pushed up.
-- The `.deb` now depends on the sound library (`libasound2`), which minimal
-  Ubuntu installs lacked.
-- The app's menu entry shows a short description.
+- The `.rpm` installs on openSUSE, which 0.8.2 and earlier did not.
+- The `.deb` no longer installs a stand-in sound library on a minimal Ubuntu
+  24.04, where the app then crashed at launch.
+- Removing the `.rpm` no longer reports a failed `%postun` scriptlet. Updating
+  from 0.8.2 or earlier may report it one last time, from the old package; it is
+  harmless.
+- The install guide covers older downloads in the same folder, which make the
+  `*` in the install command match two files.
 
-Designs saved by 0.8.1 open with their shapes, colours and settings intact;
-only the stitches change, where noted above.
+**Installing the `.rpm` on Fedora**, from the folder you downloaded it to:
+
+```bash
+sudo dnf install ./embroider-design-0.8.3.x86_64.rpm
+```
 
 As with every embroidery file, test-stitch on scrap fabric before using an
 important garment or finished item.
