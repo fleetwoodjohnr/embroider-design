@@ -12,3 +12,4 @@ export * from './analysis.js';
 export * from './facets.js';
 export * from './digitize.js';
 export * from './unmix.js';
+export * from './stitchability.js';

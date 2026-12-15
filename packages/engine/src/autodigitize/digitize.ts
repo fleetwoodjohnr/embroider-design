@@ -3,6 +3,7 @@ import { hasTextLine, prepareArtwork } from './analysis.js';
 import { recoverFacets } from './facets.js';
 import type { RgbaImage } from './image-data.js';
 import { autoDigitizeImage, type AutoDigitizeResult } from './pipeline.js';
+import { assessStitchability, type StitchabilityReport } from './stitchability.js';
 import {
   analyzeImageForTrace,
   isFlatArtwork,
@@ -34,11 +35,15 @@ export interface DigitizeRequest {
   backgroundMode: ImageBackgroundMode;
   smoothing?: number;
   mergeSimilar?: boolean;
+  /** Fabric and thread, for the size recommendation. Default `woven40`. */
+  material?: string;
 }
 
 export interface DigitizeResult {
   result: AutoDigitizeResult;
   recommendation: TraceRecommendation;
+  /** Whether the trace survives sewing at this size, with a size recommendation. */
+  stitchability: StitchabilityReport;
 }
 
 /** Most inks automatic unmixing may find; closer pairs merge past this. */
@@ -105,5 +110,6 @@ export function digitizeArtwork(image: RgbaImage, request: DigitizeRequest): Dig
       c.regions = groups[i];
     });
   }
-  return { result, recommendation };
+  const stitchability = assessStitchability(result, request.material);
+  return { result, recommendation, stitchability };
 }

@@ -7,6 +7,7 @@ import type {
   LibraryShape,
   RgbaImage,
   SheetScan,
+  StitchabilityReport,
   TraceRecommendation,
 } from '@embroider-design/engine';
 
@@ -32,6 +33,8 @@ export type ImageImportWorkerRequest =
       backgroundMode: ImageBackgroundMode;
       smoothing?: number;
       mergeSimilar?: boolean;
+      /** Fabric and thread key, for the size recommendation. */
+      material?: string;
     }
   | {
       id: number;
@@ -73,6 +76,7 @@ export type ImageImportWorkerResponse =
       type: 'design-result';
       result: AutoDigitizeResult;
       recommendation: TraceRecommendation;
+      stitchability: StitchabilityReport;
     }
   | {
       id: number;

@@ -43,8 +43,8 @@ worker.onmessage = (event: MessageEvent<ImageImportWorkerRequest>) => {
   try {
     if (request.type === 'trace-design') {
       const { id: _id, type: _type, image, ...digitize } = request;
-      const { result, recommendation } = digitizeArtwork(image, digitize);
-      send({ id: request.id, type: 'design-result', result, recommendation });
+      const { result, recommendation, stitchability } = digitizeArtwork(image, digitize);
+      send({ id: request.id, type: 'design-result', result, recommendation, stitchability });
       return;
     }
 

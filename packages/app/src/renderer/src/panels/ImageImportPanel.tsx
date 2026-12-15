@@ -9,7 +9,12 @@ import {
 } from 'react';
 import {
   createDesignDocument,
-  MATERIAL_SETTINGS,
+  FABRICS,
+  materialSettings,
+  type FabricId,
+  type MaterialKey,
+  type StitchabilityReport,
+  type ThreadWeight,
   createLayerId,
   layersFromTrace,
   hoopSizeUnits,
@@ -148,6 +153,7 @@ function DesignImport(): JSX.Element {
   const [source, setSource] = useState<DecodedImage | null>(null);
   const [result, setResult] = useState<AutoDigitizeResult | null>(null);
   const [recommendation, setRecommendation] = useState<TraceRecommendation | null>(null);
+  const [stitchability, setStitchability] = useState<StitchabilityReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<ImageTraceProfile>('stitch-ready');
@@ -158,7 +164,9 @@ function DesignImport(): JSX.Element {
   const [mergeSimilar, setMergeSimilar] = useState(true);
   const [widthMm, setWidthMm] = useState(Math.round(hoop.widthMm * 0.7));
   const [showOriginal, setShowOriginal] = useState(false);
-  const [material, setMaterial] = useState<keyof typeof MATERIAL_SETTINGS>('woven40');
+  const [fabric, setFabric] = useState<FabricId>('woven-cotton');
+  const [threadWeight, setThreadWeight] = useState<ThreadWeight>(40);
+  const material: MaterialKey = `${fabric}-${threadWeight}`;
   const [vector, setVector] = useState(false);
   const [preset, setPreset] =
     useState<Extract<ImageImportWorkerRequest, { type: 'trace-design' }>['preset']>('auto');
@@ -201,6 +209,7 @@ function DesignImport(): JSX.Element {
       if (message.type === 'design-result') {
         setResult(message.result);
         setRecommendation(message.recommendation);
+        setStitchability(message.stitchability);
         setBusy(false);
         worker.terminate();
       } else if (message.type === 'error') {
@@ -229,6 +238,7 @@ function DesignImport(): JSX.Element {
       backgroundMode,
       smoothing,
       mergeSimilar,
+      material,
     };
     const timer = setTimeout(() => worker.postMessage(request), 160);
     return () => {
@@ -245,6 +255,7 @@ function DesignImport(): JSX.Element {
     backgroundMode,
     smoothing,
     mergeSimilar,
+    material,
   ]);
 
   const usedColors = autoColors ? (recommendation?.colors ?? colors) : colors;
@@ -260,7 +271,7 @@ function DesignImport(): JSX.Element {
       name: baseNameOf(source.name),
       index: layerCount,
       offset: { x: dx, y: dy },
-      settings: MATERIAL_SETTINGS[material],
+      settings: materialSettings(material),
       adaptive: preset !== 'legacy',
       traceOptions: {
         profile,
@@ -396,16 +407,26 @@ function DesignImport(): JSX.Element {
           />
           <PanelSection title="2. Size and colours">
             <label>
-              Fabric and thread
-              <select
-                value={material}
-                onChange={(e) => setMaterial(e.target.value as keyof typeof MATERIAL_SETTINGS)}
-              >
-                <option value="woven40">Stabilized woven · 40 wt</option>
-                <option value="woven60">Stabilized woven · 60 wt</option>
-                <option value="knit40">Stabilized knit · 40 wt</option>
+              Fabric
+              <select value={fabric} onChange={(e) => setFabric(e.target.value as FabricId)}>
+                {Object.values(FABRICS).map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
               </select>
             </label>
+            <label>
+              Thread
+              <select
+                value={threadWeight}
+                onChange={(e) => setThreadWeight(Number(e.target.value) as ThreadWeight)}
+              >
+                <option value={40}>40 wt (standard)</option>
+                <option value={60}>60 wt (fine detail, small lettering)</option>
+              </select>
+            </label>
+            <p className="muted small">Stabilizer: {FABRICS[fabric].stabilizer}</p>
             <label>
               Artwork preset
               <select
@@ -584,6 +605,30 @@ function DesignImport(): JSX.Element {
                     ))}
                   </p>
                 )}
+                {stitchability &&
+                  stitchability.recommendedWidthMm > widthMm &&
+                  (() => {
+                    const target = Math.min(sizeMax, stitchability.recommendedWidthMm);
+                    return (
+                      <p className="warn small">
+                        Sews best from {stitchability.recommendedWidthMm} mm wide
+                        {stitchability.minimumWidthMm > 0
+                          ? ` (no smaller than ${stitchability.minimumWidthMm} mm)`
+                          : ''}
+                        . These are estimates until a test sew-out.{' '}
+                        {target > widthMm && (
+                          <button type="button" className="link" onClick={() => setWidthMm(target)}>
+                            Use {target} mm
+                          </button>
+                        )}
+                      </p>
+                    );
+                  })()}
+                {stitchability?.issues.map((issue) => (
+                  <p key={issue} className="warn small">
+                    {issue}
+                  </p>
+                ))}
                 {warnings.map((warning) => (
                   <p key={warning} className="warn small">
                     {warning}
