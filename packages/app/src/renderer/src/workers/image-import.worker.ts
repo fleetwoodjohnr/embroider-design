@@ -1,14 +1,10 @@
 /// <reference lib="webworker" />
 
 import {
-  recoverFacets,
-  hasTextLine,
-  prepareArtwork,
   analyzeImageForTrace,
-  autoDigitizeImage,
   cropSheetSelection,
+  digitizeArtwork,
   libraryShapeFromImage,
-  mmToUnits,
   resolveTraceProfile,
   scanIconSheet,
   sliceSheetGrid,
@@ -22,9 +18,6 @@ import type {
 } from './image-import-types.js';
 
 const worker = self as unknown as DedicatedWorkerGlobalScope;
-
-/** `mergeSimilarColors`' default: closer than any two threads you could buy. */
-const MERGE_THRESHOLD = 40;
 
 function send(message: ImageImportWorkerResponse): void {
   worker.postMessage(message);
@@ -49,52 +42,8 @@ worker.onmessage = (event: MessageEvent<ImageImportWorkerRequest>) => {
   const request = event.data;
   try {
     if (request.type === 'trace-design') {
-      const { preset } = request;
-      const lettering = preset === 'text' || (preset === 'auto' && hasTextLine(request.image));
-      const detail = lettering || request.profile === 'maximum-detail' || preset === 'line';
-      const prepared = prepareArtwork(
-        request.image,
-        request.widthMm,
-        detail,
-        lettering ||
-          preset === 'photo' ||
-          preset === 'logo' ||
-          preset === 'line' ||
-          preset === 'legacy'
-          ? false
-          : undefined,
-      );
-      const recommendation = analyzeImageForTrace(prepared.image, request.profile, 'design');
-      if (lettering)
-        recommendation.warnings.push(
-          'Possible lettering. Check dots and counters, or use Recognize or correct lettering.',
-        );
-      const settings = resolveTraceProfile(request.profile, 'design');
-      const result = autoDigitizeImage(prepared.image, {
-        targetWidth: mmToUnits(request.widthMm),
-        colors: request.autoColors ? recommendation.colors : request.colors,
-        backgroundMode: request.backgroundMode,
-        trimBackground: request.backgroundMode !== 'keep',
-        morphology: lettering && preset === 'auto' ? 0 : (request.smoothing ?? settings.morphology),
-        maxDimension: prepared.limit,
-        preserveFeatures: !prepared.suppress && preset !== 'legacy' && preset !== 'photo',
-        minDimension: settings.minDimension,
-        contourSmoothing: settings.contourSmoothing,
-        simplifyPixelRatio: settings.simplifyPixelRatio,
-        minRegionAreaMm2: settings.minRegionAreaMm2,
-        mergeThreshold:
-          (request.mergeSimilar ?? settings.mergeSimilar)
-            ? prepared.suppress
-              ? 65
-              : MERGE_THRESHOLD
-            : 0,
-      });
-      if (preset !== 'legacy' && preset !== 'photo') {
-        const groups = recoverFacets(result.colors.map((c) => c.regions));
-        result.colors.forEach((c, i) => {
-          c.regions = groups[i];
-        });
-      }
+      const { id: _id, type: _type, image, ...digitize } = request;
+      const { result, recommendation } = digitizeArtwork(image, digitize);
       send({ id: request.id, type: 'design-result', result, recommendation });
       return;
     }

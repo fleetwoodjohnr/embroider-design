@@ -86,13 +86,40 @@ export function hasTextLine(source: RgbaImage) {
     box.t = Math.min(box.t, y);
     box.b = Math.max(box.b, y);
   }
+  return findTextLines(boxes.filter((q) => q.b - q.t >= 5)).length > 0;
+}
+
+export interface GlyphBox {
+  l: number;
+  r: number;
+  t: number;
+  b: number;
+}
+
+/**
+ * Groups glyph-like boxes into lines of text: at least three, side by side,
+ * sharing a baseline and a height, no further apart than three heights. Returns
+ * the members of each line as indices into `boxes`, left to right.
+ *
+ * Geometry alone, on purpose. OCR reads words it knows in fonts it knows; a
+ * monogram, a script logo or widely tracked capitals still sit on a baseline,
+ * and that is what decides whether a shape should be digitized as a letter.
+ */
+export function findTextLines(boxes: readonly GlyphBox[]): number[][] {
   const candidates = boxes
-    .filter((q) => q.b - q.t >= 5 && q.r - q.l < 1.6 * (q.b - q.t))
-    .sort((a, b) => a.l - b.l);
-  for (const a of candidates) {
+    .map((q, index) => ({ q, index }))
+    .filter(({ q }) => q.b - q.t > 0 && q.r - q.l < 1.6 * (q.b - q.t))
+    .sort((a, b) => a.q.l - b.q.l);
+  const parent = new Map<number, number>();
+  const find = (i: number): number => {
+    let root = i;
+    while (parent.get(root) !== root) root = parent.get(root) as number;
+    return root;
+  };
+  for (const { index } of candidates) parent.set(index, index);
+  for (const { q: a, index: ia } of candidates) {
     const h = a.b - a.t;
-    let matches = 0;
-    for (const c of candidates) {
+    for (const { q: c, index: ic } of candidates) {
       if (
         c.l <= a.r ||
         c.l > a.r + 3 * h ||
@@ -100,8 +127,15 @@ export function hasTextLine(source: RgbaImage) {
         Math.abs(c.b - c.t - h) > 0.42 * h
       )
         continue;
-      if (++matches >= 2) return true;
+      parent.set(find(ic), find(ia));
     }
   }
-  return false;
+  const lines = new Map<number, number[]>();
+  for (const { index } of candidates) {
+    const root = find(index);
+    const line = lines.get(root);
+    if (line) line.push(index);
+    else lines.set(root, [index]);
+  }
+  return [...lines.values()].filter((line) => line.length >= 3);
 }

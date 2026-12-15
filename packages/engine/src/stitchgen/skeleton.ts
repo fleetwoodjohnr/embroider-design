@@ -206,7 +206,7 @@ function neighbourIndices(pixels: Uint8Array, width: number, index: number): num
   return out;
 }
 
-interface PixelChain {
+export interface PixelChain {
   indices: number[];
   closed: boolean;
   startAtJunction: boolean;
@@ -219,7 +219,7 @@ interface PixelChain {
  * Pure loops — a skeleton with no pixel of degree other than two — are picked
  * up in a second sweep, since the first has no node to start walking from.
  */
-function extractChains(pixels: Uint8Array, width: number, height: number): PixelChain[] {
+export function extractChains(pixels: Uint8Array, width: number, height: number): PixelChain[] {
   const degree = new Uint8Array(pixels.length);
   const nodes: number[] = [];
   for (let y = 1; y < height - 1; y++) {

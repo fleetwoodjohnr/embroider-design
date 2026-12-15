@@ -8,6 +8,7 @@ import {
   type RgbaImage,
 } from './image-data.js';
 import { quantizeImage } from './quantize.js';
+import { analyzeSurface } from './analysis.js';
 
 /** The two user-facing trade-offs offered by the image importer. */
 export type ImageTraceProfile = 'stitch-ready' | 'maximum-detail';
@@ -222,6 +223,15 @@ function paletteError(image: RgbaImage, colors: number): number {
 const DISTINCT_DISTANCE = 60;
 /** A flat colour covering this share of the artwork is worth a thread. */
 const DISTINCT_SHARE = 0.003;
+/**
+ * Drawn rather than photographed: flat fills with anti-aliased edges, the
+ * artwork the unmixing path is built for.
+ */
+export function isFlatArtwork(image: RgbaImage): boolean {
+  const surface = analyzeSurface(image);
+  return surface === 'flat' || (surface === 'continuous' && distinctFlatColours(image) > 0);
+}
+
 /** Clip-art: nearly every pixel sits in one of a few heavily used colours. */
 const FLAT_ARTWORK_SHARE = 0.8;
 
@@ -309,6 +319,8 @@ export function analyzeImageForTrace(
   image: RgbaImage,
   profile: ImageTraceProfile = 'stitch-ready',
   context: ImageTraceContext = 'design',
+  /** A thread count already known, which skips the (slow) recommendation. */
+  colors?: number,
 ): TraceRecommendation {
   const settings = resolveTraceProfile(profile, context);
   const backgroundConfidence = imageBackgroundConfidence(image);
@@ -325,7 +337,7 @@ export function analyzeImageForTrace(
   return {
     profile,
     context,
-    colors: recommendTraceColors(image, profile, context, remove ? 1 : 0),
+    colors: colors ?? recommendTraceColors(image, profile, context, remove ? 1 : 0),
     backgroundMode: 'auto',
     backgroundConfidence,
     trimBackground: remove,

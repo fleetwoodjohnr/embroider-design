@@ -1,4 +1,5 @@
 import type {
+  ArtworkPreset,
   AutoDigitizeResult,
   BoundingBox,
   ImageBackgroundMode,
@@ -24,7 +25,7 @@ export type ImageImportWorkerRequest =
       type: 'trace-design';
       image: RgbaImage;
       profile: ImageTraceProfile;
-      preset: 'auto' | 'mini' | 'logo' | 'text' | 'line' | 'photo' | 'legacy';
+      preset: ArtworkPreset;
       widthMm: number;
       autoColors: boolean;
       colors: number;

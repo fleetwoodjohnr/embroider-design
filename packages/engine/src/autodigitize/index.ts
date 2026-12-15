@@ -10,3 +10,5 @@ export * from './sheet.js';
 export * from './profiles.js';
 export * from './analysis.js';
 export * from './facets.js';
+export * from './digitize.js';
+export * from './unmix.js';
