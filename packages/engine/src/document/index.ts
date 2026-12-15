@@ -5,3 +5,4 @@ export * from './design-document.js';
 export * from './compile.js';
 export * from './shape-ops.js';
 export * from './serialization.js';
+export * from './trace-layers.js';

@@ -91,10 +91,19 @@ export interface TraceSource {
   height: number;
 }
 
+/** A line traced too thin to be an area, with the width it was drawn at. */
+export interface CenterlineStroke {
+  points: Point[];
+  /** Drawn width in design units, before `transform`. */
+  width: number;
+}
+
 export interface ImageTraceLayer extends LayerBase {
   kind: 'image';
   /** Already in design units, before `transform`. */
   regions: RingRegion[];
+  /** Hairlines of the artwork, sewn down their centre by their width. */
+  strokes?: CenterlineStroke[];
   source?: TraceSource;
   /** The settings that produced these regions, for a re-trace. */
   traceOptions?: Record<string, unknown>;

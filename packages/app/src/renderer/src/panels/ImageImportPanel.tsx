@@ -11,14 +11,12 @@ import {
   createDesignDocument,
   MATERIAL_SETTINGS,
   createLayerId,
-  createImageTraceLayer,
+  layersFromTrace,
   hoopSizeUnits,
   threadToHex,
   unitsToMm,
   type AutoDigitizeResult,
   type BoundingBox,
-  type Point,
-  type RingRegion,
   type ImageBackgroundMode,
   type ImageTraceProfile,
   type TraceRecommendation,
@@ -137,11 +135,6 @@ function fitView(bounds: BoundingBox, width: number, height: number): ViewTransf
     panX: (width - spanX * zoom) / 2 - bounds.minX * zoom,
     panY: (height - spanY * zoom) / 2 - bounds.minY * zoom,
   };
-}
-
-function shiftRegions(regions: readonly RingRegion[], dx: number, dy: number): RingRegion[] {
-  const move = (ring: readonly Point[]): Point[] => ring.map((p) => ({ x: p.x + dx, y: p.y + dy }));
-  return regions.map((region) => ({ outer: move(region.outer), holes: region.holes.map(move) }));
 }
 
 function DesignImport(): JSX.Element {
@@ -263,37 +256,35 @@ function DesignImport(): JSX.Element {
     const dx = (hoopSize.width - result.width) / 2;
     const dy = (hoopSize.height - result.height) / 2;
     const groupId = createLayerId('group');
-    return result.colors.flatMap((traced, index) =>
-      traced.regions.map((region, i) => ({
-        ...createImageTraceLayer(shiftRegions([region], dx, dy), {
-          name: `${baseNameOf(source.name)} — ${traced.color.description ?? threadToHex(traced.color)}`,
-          index: layerCount + index,
-          thread: traced.color,
-          traceOptions: {
-            profile,
-            material,
-            preset,
-            colors: usedColors,
-            backgroundMode,
-            smoothing,
-            widthMm,
-          },
-        }),
-        settings: MATERIAL_SETTINGS[material],
-        groupId,
-        adaptive: preset !== 'legacy',
-        source:
-          i === 0 && index === 0
-            ? {
-                name: source.name,
-                dataUrl: source.dataUrl,
-                original: source.original,
-                width: source.image.width,
-                height: source.image.height,
-              }
-            : undefined,
-      })),
-    );
+    return layersFromTrace(result, {
+      name: baseNameOf(source.name),
+      index: layerCount,
+      offset: { x: dx, y: dy },
+      settings: MATERIAL_SETTINGS[material],
+      adaptive: preset !== 'legacy',
+      traceOptions: {
+        profile,
+        material,
+        preset,
+        colors: usedColors,
+        backgroundMode,
+        smoothing,
+        widthMm,
+      },
+    }).map((layer, i) => ({
+      ...layer,
+      groupId,
+      source:
+        i === 0
+          ? {
+              name: source.name,
+              dataUrl: source.dataUrl,
+              original: source.original,
+              width: source.image.width,
+              height: source.image.height,
+            }
+          : undefined,
+    }));
     // `layerCount` only picks default colours, which every traced layer overrides.
   }, [
     result,

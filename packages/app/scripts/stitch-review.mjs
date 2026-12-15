@@ -76,12 +76,14 @@ function legacyDigitize(e, image, request) {
 }
 
 function imageLayers(e, result) {
-  if (e.layersFromTrace) return e.layersFromTrace(result, { name: 'Artwork', material, preset });
+  const settings = e.MATERIAL_SETTINGS[material];
+  const adaptive = preset !== 'legacy';
+  if (e.layersFromTrace) return e.layersFromTrace(result, { name: 'Artwork', settings, adaptive });
   return result.colors.flatMap((traced, index) =>
     traced.regions.map((region) => ({
       ...e.createImageTraceLayer([region], { name: 'Artwork', index, thread: traced.color }),
-      settings: e.MATERIAL_SETTINGS[material],
-      adaptive: preset !== 'legacy',
+      settings,
+      adaptive,
     })),
   );
 }

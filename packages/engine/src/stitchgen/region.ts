@@ -4,10 +4,17 @@ import { offsetPolygonSafe } from '../geometry/offset.js';
 import { generateColumnStitches, orderSatinColumns, regionToSatinColumns } from './auto-satin.js';
 import { generateTatamiFill } from './fill-tatami.js';
 import { generateBeanStitch, generateRunningStitch } from './running-stitch.js';
-import { generateSatinColumn, type SatinRails } from './satin-column.js';
+import {
+  generateSatinColumn,
+  generateSatinFromCenterline,
+  type SatinRails,
+} from './satin-column.js';
 import type { StitchSettings, StitchType } from './settings.js';
 import { chooseStitchType, type ResolvedStitchType } from './stitch-router.js';
 import { generateFillUnderlay, generateSatinUnderlay } from './underlay.js';
+import { decomposeMixedRegion } from './decompose.js';
+import { boundingBoxOfMany } from '../geometry/path.js';
+import type { SatinColumnSpec } from './auto-satin.js';
 
 /**
  * Turning one closed region into stitches, underlay and all.
@@ -75,8 +82,9 @@ export function generateRegionStitches(
   if (decision.type === 'bean' && requested === 'auto') {
     const columns = regionToSatinColumns(rings, settings);
     const runs: Point[][] = [];
+    const local = detailSettings(rings, settings);
     for (const column of orderSatinColumns(columns ?? [], start)) {
-      const path = generateBeanStitch(column.center, settings, { closed: column.closed });
+      const path = generateBeanStitch(column.center, local, { closed: column.closed });
       if (path.length >= 2) runs.push(path);
     }
     if (runs.length > 0)
@@ -102,10 +110,7 @@ export function generateRegionStitches(
     // would fold stitches straight across the letter.
     const columns = regionToSatinColumns(rings, settings);
     if (columns && columns.length > 0) {
-      const runs: Point[][] = [];
-      for (const column of orderSatinColumns(columns, start)) {
-        for (const run of generateColumnStitches(column, settings)) runs.push(run);
-      }
+      const runs = sewColumns(orderSatinColumns(columns, start), settings, rings);
       if (runs.length > 0) {
         const suffix = columns.length > 1 ? ` (${columns.length} columns)` : '';
         return { runs, type: 'satin', reason: `${decision.reason}${suffix}` };
@@ -120,7 +125,67 @@ export function generateRegionStitches(
     };
   }
 
+  // A broad body with narrow limbs: fill the body, satin the limbs.
+  if (requested === 'auto') {
+    const mixed = decomposeMixedRegion(rings, settings);
+    if (mixed) {
+      const runs: Point[][] = [];
+      for (const fill of mixed.fills) runs.push(...fillRegion(fill, settings));
+      const from =
+        runs.length > 0 ? runs[runs.length - 1][runs[runs.length - 1].length - 1] : start;
+      runs.push(...sewColumns(orderSatinColumns(mixed.limbs, from), settings, rings));
+      const limbs = mixed.limbs.length;
+      return {
+        runs,
+        type: 'fill',
+        reason: `${decision.reason} — filled, with ${limbs} narrow part${limbs === 1 ? '' : 's'} in satin`,
+      };
+    }
+  }
+
   return { runs: fillRegion(rings, settings), type: 'fill', reason: decision.reason };
+}
+
+/**
+ * Settings for detail sewn down a centreline. A 2.5 mm stitch cuts straight
+ * across the curve of a 3 mm letter; small shapes get stitches scaled to
+ * them, never shorter than a millimetre.
+ */
+function detailSettings(
+  rings: readonly (readonly Point[])[],
+  settings: StitchSettings,
+): StitchSettings {
+  const box = boundingBoxOfMany(rings);
+  if (!box) return settings;
+  const span = Math.max(box.maxX - box.minX, box.maxY - box.minY);
+  const length = Math.min(settings.stitchLength, Math.max(10, span / 4));
+  return length < settings.stitchLength ? { ...settings, stitchLength: length } : settings;
+}
+
+/**
+ * Satin for columns wide enough to hold one, a bean down the centre for
+ * those that are not. A serif's hairline joined to a broad stem is one region;
+ * a satin across the hairline is narrower than the thread lies flat, and it
+ * sews as a lump.
+ */
+function sewColumns(
+  columns: readonly SatinColumnSpec[],
+  settings: StitchSettings,
+  rings: readonly (readonly Point[])[],
+): Point[][] {
+  const runs: Point[][] = [];
+  const local = detailSettings(rings, settings);
+  for (const column of columns) {
+    const widths = [...column.halfWidths].sort((a, b) => a - b);
+    const width = widths[widths.length >> 1] * 2;
+    if (width < settings.minSatinWidth * 0.75) {
+      const path = generateBeanStitch(column.center, local, { closed: column.closed });
+      if (path.length >= 2) runs.push(path);
+      continue;
+    }
+    for (const run of generateColumnStitches(column, settings)) runs.push(run);
+  }
+  return runs;
 }
 
 /** Stitches an open path — the stroke tools and traced centrelines use this. */
@@ -132,4 +197,44 @@ export function generatePathStitches(
   const generated =
     type === 'bean' ? generateBeanStitch(path, settings) : generateRunningStitch(path, settings);
   return generated.length >= 2 ? [generated] : [];
+}
+
+/** Thread width below which a drawn line is lighter than any thread: one pass. */
+const SINGLE_PASS_WIDTH = 3;
+
+/**
+ * A drawn line of known width, sewn down its centre: satin when it is wide
+ * enough to hold one, a bean when it is at least a thread wide, and a single
+ * running pass when it is finer than the thread itself.
+ */
+export function generateCenterlineStroke(
+  path: readonly Point[],
+  width: number,
+  settings: StitchSettings,
+): RegionStitchResult {
+  const mm = (width / 10).toFixed(2);
+  if (width >= settings.minSatinWidth) {
+    const half = path.map(() => width / 2);
+    const column = generateSatinFromCenterline(path, half, settings);
+    return {
+      runs: column.length >= 2 ? [column] : [],
+      type: 'satin',
+      reason: `${mm} mm line — satin`,
+    };
+  }
+  const local = detailSettings([path], settings);
+  if (width >= SINGLE_PASS_WIDTH) {
+    const bean = generateBeanStitch(path, local);
+    return {
+      runs: bean.length >= 2 ? [bean] : [],
+      type: 'bean',
+      reason: `${mm} mm line — bean stitch`,
+    };
+  }
+  const run = generateRunningStitch(path, local);
+  return {
+    runs: run.length >= 2 ? [run] : [],
+    type: 'running',
+    reason: `${mm} mm hairline — finer than the thread, one running pass`,
+  };
 }

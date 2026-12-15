@@ -15,7 +15,11 @@ import { StitchCommand, type StitchPoint } from '../pattern/stitch.js';
 import { threadsEqual, type ThreadColor } from '../pattern/thread.js';
 import { unitsToMm } from '../pattern/units.js';
 import { resolveStitchSettings, type StitchSettings } from '../stitchgen/settings.js';
-import { generatePathStitches, generateRegionStitches } from '../stitchgen/region.js';
+import {
+  generateCenterlineStroke,
+  generatePathStitches,
+  generateRegionStitches,
+} from '../stitchgen/region.js';
 import { underlayRuns, orientRunsFrom, sewNearestFirst } from '../stitchgen/run-order.js';
 import type { ResolvedStitchType } from '../stitchgen/stitch-router.js';
 import { groupRingsIntoRegions, type RingRegion } from '../geometry/regions.js';
@@ -137,6 +141,48 @@ function layerSettings(document: DesignDocument, layer: Layer): StitchSettings {
  * where the last one ended. Regions are picked by their outline's vertices,
  * which is where the first run of a region can begin.
  */
+/** A fill already planned in this design: where it is and which way its rows run. */
+interface PlannedFill {
+  box: BoundingBox;
+  angle: number;
+}
+
+/** Neighbouring fills closer than this in angle read as one surface. */
+const SAME_DIRECTION = 25;
+/** How near two fills' boxes must come to count as touching: half a millimetre. */
+const TOUCHING = 5;
+
+function angleGap(a: number, b: number): number {
+  const d = (((a - b) % 180) + 180) % 180;
+  return Math.min(d, 180 - d);
+}
+
+/**
+ * Turns a fill so it does not run the same way as the fills it touches.
+ *
+ * Two touching objects filled at the same angle merge into one surface on
+ * the fabric, however different their colours — the rows catch the light
+ * together. A digitizer turns each one; this tries a quarter and an eighth
+ * turn either way and keeps the first that stands apart from every
+ * neighbour, so the result does not depend on anything but the design.
+ */
+function separateFillAngle(angle: number, box: BoundingBox, planned: readonly PlannedFill[]): number {
+  const neighbours = planned.filter(
+    (other) =>
+      other.box.minX <= box.maxX + TOUCHING &&
+      other.box.maxX >= box.minX - TOUCHING &&
+      other.box.minY <= box.maxY + TOUCHING &&
+      other.box.maxY >= box.minY - TOUCHING,
+  );
+  for (const turn of [0, 90, 45, -45, 67.5, 22.5]) {
+    const candidate = angle + turn;
+    if (neighbours.every((other) => angleGap(candidate, other.angle) >= SAME_DIRECTION)) {
+      return candidate;
+    }
+  }
+  return angle;
+}
+
 function stitchRegions(
   regions: readonly RingRegion[],
   settings: StitchSettings,
@@ -144,12 +190,17 @@ function stitchRegions(
   result: LayerCompileResult,
   start: Point,
   adaptive?: Layer,
+  planned?: PlannedFill[],
 ): Point[][] {
   return sewNearestFirst(
     regions,
     (region) => region.outer,
     (region, from) => {
       const plan = adaptive?.adaptive ? planObject(region) : null;
+      const box = boundingBoxOfMany([region.outer]);
+      if (plan && planned && box && adaptive?.settings.fillAngle === undefined) {
+        plan.settings.fillAngle = separateFillAngle(plan.settings.fillAngle ?? 0, box, planned);
+      }
       const recipe = plan
         ? resolveStitchSettings({
             ...settings,
@@ -171,6 +222,7 @@ function stitchRegions(
       result.types.push(generated.type);
       result.reasons.push(generated.reason);
       if (generated.runs.length === 0) result.emptyRegions++;
+      if (planned && box && generated.type === 'fill') planned.push({ box, angle: recipe.fillAngle });
       return generated.runs;
     },
     start,
@@ -182,6 +234,7 @@ function compileShapeLayer(
   settings: StitchSettings,
   result: LayerCompileResult,
   start: Point,
+  planned: PlannedFill[],
 ): ColorRun[] {
   // Merged first: a part drawn as overlapping blobs is one filled area, and
   // stitching it as several would sew the seams twice in the same thread.
@@ -198,6 +251,7 @@ function compileShapeLayer(
     result,
     start,
     layer,
+    planned,
   );
 
   for (const path of shapeToOpenPaths(layer.geometry)) {
@@ -267,12 +321,35 @@ function compileImageLayer(
   settings: StitchSettings,
   result: LayerCompileResult,
   start: Point,
+  planned: PlannedFill[],
 ): ColorRun[] {
   const regions = layer.regions.map((region) => ({
     outer: applyToPoints(layer.transform, region.outer),
     holes: region.holes.map((hole) => applyToPoints(layer.transform, hole)),
   }));
-  const runs = stitchRegions(regions, settings, layer.stitchType, result, start, layer);
+  const runs = stitchRegions(regions, settings, layer.stitchType, result, start, layer, planned);
+  const strokes = layer.strokes ?? [];
+  if (strokes.length > 0) {
+    // Widths scale with the layer, as the regions do.
+    const { a, b, c, d } = layer.transform;
+    const scale = Math.sqrt(Math.abs(a * d - b * c));
+    const from = runs.length > 0 ? runs[runs.length - 1][runs[runs.length - 1].length - 1] : start;
+    const sewn = sewNearestFirst(
+      strokes.map((stroke) => ({
+        points: applyToPoints(layer.transform, stroke.points),
+        width: stroke.width * scale,
+      })),
+      (stroke) => [stroke.points[0], stroke.points[stroke.points.length - 1]],
+      (stroke, at) => {
+        const generated = generateCenterlineStroke(stroke.points, stroke.width, settings);
+        result.types.push(generated.type);
+        result.reasons.push(generated.reason);
+        return orientRunsFrom(generated.runs, at);
+      },
+      from,
+    );
+    runs.push(...sewn);
+  }
   return runs.length > 0 ? [{ thread: layer.thread, runs }] : [];
 }
 
@@ -317,6 +394,7 @@ export function compileDesignDocument(
 
   let imported = false;
   let previousThread: ThreadColor | null = null;
+  const planned: PlannedFill[] = [];
 
   for (const layer of document.layers) {
     const result: LayerCompileResult = {
@@ -342,13 +420,13 @@ export function compileDesignDocument(
     let colorRuns: ColorRun[] = [];
     switch (layer.kind) {
       case 'shape':
-        colorRuns = compileShapeLayer(layer, settings, result, needle);
+        colorRuns = compileShapeLayer(layer, settings, result, needle, planned);
         break;
       case 'text':
         colorRuns = compileTextLayer(layer, settings, context, result, needle);
         break;
       case 'image':
-        colorRuns = compileImageLayer(layer, settings, result, needle);
+        colorRuns = compileImageLayer(layer, settings, result, needle, planned);
         break;
       case 'stitch':
         colorRuns = compileStitchLayer(layer, result);

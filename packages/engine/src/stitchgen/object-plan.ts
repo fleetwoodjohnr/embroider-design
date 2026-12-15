@@ -3,6 +3,9 @@ import type { RingRegion } from '../geometry/regions.js';
 import type { PartialStitchSettings, StitchType } from './settings.js';
 import { simplifyPolygon } from '../geometry/simplify.js';
 
+/** Below this length-to-width ratio an outline has no direction for fill rows to follow. */
+const COMPACT_ELONGATION = 1.5;
+
 /** Measurements are taken after placement so edits and resizing change the recipe. */
 export interface EmbroideryObject {
   role: 'panel' | 'stroke' | 'accent' | 'area' | 'letter';
@@ -51,12 +54,24 @@ export function planObject(region: RingRegion, letter = false): EmbroideryObject
     yy += (w * (a.y * a.y + a.y * b.y + b.y * b.y)) / 3;
     xy += (w * (2 * a.x * a.y + a.x * b.y + b.x * a.y + 2 * b.x * b.y)) / 6;
   }
-  const angle = (Math.atan2(2 * (xy - x * y), xx - x * x - yy + y * y) * 90) / Math.PI;
+  const cxx = xx - x * x;
+  const cyy = yy - y * y;
+  const cxy = xy - x * y;
+  const angle = (Math.atan2(2 * cxy, cxx - cyy) * 90) / Math.PI;
+  // Square root of the eigenvalue ratio: how much longer than wide the
+  // outline is. A near-round shape has no axis worth following; its PCA angle
+  // is noise, and a diagonal reads better than whatever the noise picked.
+  const spread = Math.hypot((cxx - cyy) / 2, cxy);
+  const major = (cxx + cyy) / 2 + spread;
+  const minor = Math.max(1e-9, (cxx + cyy) / 2 - spread);
+  const elongation = Math.sqrt(major / minor);
   // Short, lobed solids lose their tips when the medial axis is pruned.
   // Scan across the major axis so the end rows reach both lobes.
   const lobed =
     role === 'area' && !holes.length && compactness < 0.58 && width >= 6 && span / width < 7;
-  const settings: PartialStitchSettings = { fillAngle: lobed ? angle + 90 : angle };
+  const settings: PartialStitchSettings = {
+    fillAngle: lobed ? angle + 90 : elongation < COMPACT_ELONGATION ? 45 : angle,
+  };
   if (width < 9 && !holes.length) settings.underlay = { type: 'none' };
   if (width < 12) settings.pullCompensation = Math.max(0, width * 0.12);
   return {
