@@ -166,18 +166,17 @@ export function measureText(
  * rather than broken mid-word — hyphenating a monogram would be worse than a
  * line that runs wide, and the hoop check will catch it anyway.
  */
-function wrapParagraph(
-  font: EmbroideryFont,
-  text: string,
-  options: ResolvedOptions,
-): string[] {
+function wrapParagraph(font: EmbroideryFont, text: string, options: ResolvedOptions): string[] {
   if (options.maxWidth <= 0) return [text];
   const words = text.split(' ');
   const lines: string[] = [];
   let line = '';
   for (const word of words) {
     const candidate = line.length > 0 ? `${line} ${word}` : word;
-    if (line.length === 0 || layoutChars(font, toChars(candidate), options).width <= options.maxWidth) {
+    if (
+      line.length === 0 ||
+      layoutChars(font, toChars(candidate), options).width <= options.maxWidth
+    ) {
       line = candidate;
     } else {
       lines.push(line);
@@ -257,7 +256,24 @@ export function layoutText(
 
   // Shaping comes last, on a finished block: bending the text must not be able
   // to change where the words broke or how the lines aligned.
-  return applyTextShape(straight, options.shape);
+  const shaped = applyTextShape(straight, options.shape);
+  // Advance boxes govern layout, but swashes, italic overhang and marks may
+  // extend beyond those boxes. Include the rotated ink in the visible extent.
+  for (const g of shaped.glyphs) {
+    if (isSpace(g.char) || !font.hasGlyph(g.char)) continue;
+    const cos = Math.cos(g.rotation ?? 0),
+      sin = Math.sin(g.rotation ?? 0);
+    for (const ring of font.glyphRings(g.char, resolved.size))
+      for (const p of ring) {
+        const x = g.x + cos * p.x - sin * p.y,
+          y = g.y + sin * p.x + cos * p.y;
+        shaped.bounds.minX = Math.min(shaped.bounds.minX, x);
+        shaped.bounds.maxX = Math.max(shaped.bounds.maxX, x);
+        shaped.bounds.minY = Math.min(shaped.bounds.minY, y);
+        shaped.bounds.maxY = Math.max(shaped.bounds.maxY, y);
+      }
+  }
+  return shaped;
 }
 
 /** The block's extent, for placing a text layer on the canvas. */

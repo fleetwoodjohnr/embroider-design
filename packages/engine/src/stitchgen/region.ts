@@ -1,3 +1,4 @@
+import { underlayRuns } from './run-order.js';
 import type { Point } from '../geometry/point.js';
 import { offsetPolygonSafe } from '../geometry/offset.js';
 import { generateColumnStitches, orderSatinColumns, regionToSatinColumns } from './auto-satin.js';
@@ -40,24 +41,20 @@ export function applyFillPullCompensation(
   });
 }
 
-function fillRegion(
-  rings: readonly (readonly Point[])[],
-  settings: StitchSettings,
-): Point[][] {
+function fillRegion(rings: readonly (readonly Point[])[], settings: StitchSettings): Point[][] {
   const runs: Point[][] = [];
   for (const run of generateFillUnderlay(rings, settings)) runs.push(run);
+  for (const run of runs) underlayRuns.add(run);
   const compensated = applyFillPullCompensation(rings, settings.pullCompensation);
   for (const run of generateTatamiFill(compensated, settings)) runs.push(run);
   return runs;
 }
 
 /** Underlay then satin, for a column whose rails are already known. */
-export function generateSatinRegion(
-  rails: SatinRails,
-  settings: StitchSettings,
-): Point[][] {
+export function generateSatinRegion(rails: SatinRails, settings: StitchSettings): Point[][] {
   const runs: Point[][] = [];
   for (const run of generateSatinUnderlay(rails, settings)) runs.push(run);
+  for (const run of runs) underlayRuns.add(run);
   const column = generateSatinColumn(rails, settings);
   if (column.length >= 2) runs.push(column);
   return runs;
@@ -82,7 +79,8 @@ export function generateRegionStitches(
       const path = generateBeanStitch(column.center, settings, { closed: column.closed });
       if (path.length >= 2) runs.push(path);
     }
-    if (runs.length > 0) return { runs, type: 'bean', reason: `${decision.reason} — sewn down its centre` };
+    if (runs.length > 0)
+      return { runs, type: 'bean', reason: `${decision.reason} — sewn down its centre` };
   }
 
   if (decision.type === 'running' || decision.type === 'bean') {
@@ -132,8 +130,6 @@ export function generatePathStitches(
   type: 'running' | 'bean' = 'running',
 ): Point[][] {
   const generated =
-    type === 'bean'
-      ? generateBeanStitch(path, settings)
-      : generateRunningStitch(path, settings);
+    type === 'bean' ? generateBeanStitch(path, settings) : generateRunningStitch(path, settings);
   return generated.length >= 2 ? [generated] : [];
 }

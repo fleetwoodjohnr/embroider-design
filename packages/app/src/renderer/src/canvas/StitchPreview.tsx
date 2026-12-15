@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  threadToHex,
-  unitsToMm,
-  type CompileResult,
-} from '@embroider-design/engine';
+import { threadToHex, unitsToMm, type CompileResult } from '@embroider-design/engine';
 import { useDocumentStore } from '../state/document-store.js';
 import { useUiStore } from '../state/ui-store.js';
 import { drawHoop, readCanvasTheme, toDocument } from './render.js';
@@ -47,6 +43,7 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [showJumps, setShowJumps] = useState(true);
+  const [technical, setTechnical] = useState(false);
   const [hiddenBlocks, setHiddenBlocks] = useState<Set<number>>(new Set());
 
   const blocks = useMemo(() => compiled?.pattern.getColorBlocks() ?? [], [compiled]);
@@ -89,13 +86,26 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
 
     if (compiled) {
       drawPattern(context, view, compiled.pattern, {
-        showJumps,
+        showJumps: technical && showJumps,
+        technical,
         upTo: position,
         visibleBlocks,
         showNeedle: playing || position < total,
       });
     }
-  }, [compiled, view, document, showGrid, showJumps, position, visibleBlocks, playing, total, theme]);
+  }, [
+    compiled,
+    view,
+    document,
+    showGrid,
+    technical,
+    showJumps,
+    position,
+    visibleBlocks,
+    playing,
+    total,
+    theme,
+  ]);
 
   useEffect(() => {
     draw();
@@ -240,14 +250,24 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
             </button>
           ))}
         </div>
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={showJumps}
-            onChange={(event) => setShowJumps(event.target.checked)}
-          />
-          Show jumps &amp; trims
-        </label>
+        <select
+          aria-label="Stitch view"
+          value={technical ? 'technical' : 'realistic'}
+          onChange={(e) => setTechnical(e.target.value === 'technical')}
+        >
+          <option value="realistic">Realistic embroidery</option>
+          <option value="technical">Technical · cyan underlay</option>
+        </select>
+        {technical && (
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={showJumps}
+              onChange={(event) => setShowJumps(event.target.checked)}
+            />
+            Show jumps &amp; trims
+          </label>
+        )}
       </div>
 
       {blocks.length > 0 && (

@@ -1,4 +1,7 @@
-import { app, BrowserWindow, dialog } from 'electron';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { nativeRelease } from './native-release.js';
+import { shell, app, BrowserWindow, dialog } from 'electron';
 import electronUpdater from 'electron-updater';
 import { IPC, type UpdateState } from '../shared/ipc-contract.js';
 
@@ -12,8 +15,7 @@ import { IPC, type UpdateState } from '../shared/ipc-contract.js';
  * applied on the next restart, or immediately if they ask for it.
  *
  * Requires a packaged build from electron-builder with `publish: github`: the
- * Windows installer, or on Linux the AppImage, .deb or .rpm (the last two
- * install through pkexec, so they ask for a password). In development
+ * Windows installer, or on Linux the AppImage, .deb or .rpm (native packages offer a download). In development
  * `autoUpdater` has no `app-update.yml` to read and every check is reported as
  * unsupported rather than as an error.
  */
@@ -45,18 +47,21 @@ function publish(next: UpdateState): void {
  * lack the `app-update.yml` that electron-builder writes into an installer, and
  * calling the updater without it throws rather than returning a useful answer.
  */
-export function updatesSupported(): boolean {
-  return app.isPackaged && !isLinuxSystemPackage();
+function systemPackage(): string | null {
+  if (!app.isPackaged || process.platform !== 'linux' || process.env.APPIMAGE) return null;
+  try {
+    const kind = readFileSync(join(process.resourcesPath, 'package-type'), 'utf8').trim();
+    return ['deb', 'rpm'].includes(kind) ? kind : null;
+  } catch {
+    return null;
+  }
 }
-
-/**
- * A .deb or .rpm install. `latest-linux.yml` does list those packages too, but
- * installing one means replacing files under /opt as root, which a desktop
- * app should not be prompting for on its own, so these update through the
- * package manager instead.
- */
-function isLinuxSystemPackage(): boolean {
-  return process.platform === 'linux' && !process.env.APPIMAGE;
+const kind = systemPackage();
+let downloadUrl: string | null = null;
+export function updatesSupported(): boolean {
+  return (
+    app.isPackaged && (process.platform !== 'linux' || Boolean(process.env.APPIMAGE) || !!kind)
+  );
 }
 
 export function currentUpdateState(): UpdateState {
@@ -67,8 +72,8 @@ export async function checkForUpdates(userInitiated = false): Promise<UpdateStat
   if (!updatesSupported()) {
     publish({
       status: 'unsupported',
-      message: isLinuxSystemPackage()
-        ? 'This copy was installed as a .deb or .rpm package. Install the new package from the releases page to update.'
+      message: app.isPackaged
+        ? 'Unknown Linux package format. Install the new package from the releases page to update.'
         : 'Updates apply to the installed app. This is a development build.',
     });
     return state;
@@ -79,7 +84,24 @@ export async function checkForUpdates(userInitiated = false): Promise<UpdateStat
 
   publish({ status: 'checking' });
   try {
+    if (kind) {
+      const response = await fetch(
+        'https://api.github.com/repos/fleetwoodjohnr/embroider-design/releases/latest',
+        { signal: AbortSignal.timeout(15000) },
+      );
+      if (!response.ok) throw Error('GitHub returned ' + response.status);
+      const release = nativeRelease(await response.json(), app.getVersion(), kind, process.arch);
+      downloadUrl = release?.url ?? null;
+      publish(
+        release
+          ? { status: 'available', version: release.version, kind }
+          : { status: 'current', version: app.getVersion() },
+      );
+      scheduleChecks(UPDATE_CHECK_INTERVAL_MS);
+      return state;
+    }
     const result = await autoUpdater.checkForUpdates();
+    scheduleChecks(UPDATE_CHECK_INTERVAL_MS);
     if (!result) {
       publish({ status: 'idle', message: 'No update information was returned.' });
       return state;
@@ -116,6 +138,12 @@ export async function checkForUpdates(userInitiated = false): Promise<UpdateStat
 
 /** Quits and installs. Only meaningful once `status` is `ready`. */
 export function installUpdate(): void {
+  if (state.status === 'available' && downloadUrl) {
+    void shell
+      .openExternal(downloadUrl)
+      .catch(() => publish({ status: 'error', message: 'Could not open download in browser.' }));
+    return;
+  }
   if (state.status !== 'ready') return;
   // `isSilent: false` shows the installer UI; `isForceRunAfter: true` reopens
   // the app, so the user lands back where they were rather than at a desktop.
@@ -136,9 +164,7 @@ export function registerUpdater(getWindow: () => BrowserWindow | null): void {
 
   // Fetch in the background, but never install without being asked.
   autoUpdater.autoDownload = true;
-  // A .deb or .rpm installs through pkexec, which would put a password prompt
-  // in front of every quit. Those wait for the Restart button instead; Windows
-  // and the AppImage replace themselves without asking for anything.
+  // Native packages only offer a download. Installation stays with the OS.
   autoUpdater.autoInstallOnAppQuit = process.platform !== 'linux' || Boolean(process.env.APPIMAGE);
   autoUpdater.allowPrerelease = false;
 
@@ -187,6 +213,17 @@ export async function checkForUpdatesInteractive(): Promise<void> {
       detail: result.message,
       buttons: ['OK'],
     });
+    return;
+  }
+  if (result.status === 'available') {
+    const answer = await dialog.showMessageBox(window, {
+      type: 'info',
+      message: 'Embroider Design ' + result.version + ' is available.',
+      detail: 'Download the package and open it with your system installer.',
+      buttons: ['Download .' + result.kind, 'Later'],
+      cancelId: 1,
+    });
+    if (answer.response === 0) installUpdate();
     return;
   }
   if (result.status === 'current') {

@@ -1,3 +1,4 @@
+import { underlayRuns } from './run-order.js';
 import { pointInPolygon } from '../geometry/path.js';
 import { distance, type Point } from '../geometry/point.js';
 import { generateRunningStitch } from './running-stitch.js';
@@ -204,19 +205,27 @@ function resolveUnderlayType(type: UnderlayType, width: number): Exclude<Underla
 }
 
 /** Underlay for a centreline column: a centre walk, and a zigzag if it is wide enough. */
-export function generateColumnUnderlay(
-  spec: SatinColumnSpec,
-  settings: StitchSettings,
-): Point[][] {
+export function generateColumnUnderlay(spec: SatinColumnSpec, settings: StitchSettings): Point[][] {
   const typical = medianOf(spec.halfWidths) * 2;
   const type = resolveUnderlayType(settings.underlay.type, typical);
   if (type === 'none') return [];
 
   const runs: Point[][] = [];
-  const wantsWalk = type !== 'zigzag' && type !== 'edge-run';
+  if (type.startsWith('edge-run')) {
+    const inset = spec.halfWidths.map((w) => Math.max(w * 0.3, w - settings.underlay.inset));
+    const rails = railsFromCenterline(spec.center, inset, spec.closed);
+    for (const rail of [rails.left, rails.right.reverse()]) {
+      const path = generateRunningStitch(rail, settings, {
+        closed: spec.closed,
+        stitchLength: settings.underlay.stitchLength,
+      });
+      if (path.length >= 2) runs.push(path);
+    }
+  }
+  const wantsWalk = type.startsWith('center-walk');
   const wantsZigzag = type.includes('zigzag');
 
-  if (wantsWalk || type === 'edge-run') {
+  if (wantsWalk) {
     const walk = generateRunningStitch(spec.center, settings, {
       closed: spec.closed,
       stitchLength: settings.underlay.stitchLength,
@@ -246,7 +255,12 @@ function towards(from: Point, direction: Point, length: number): Point {
 
 function openSpec(center: Point[], halfWidths: number[]): SatinColumnSpec | null {
   if (center.length < 2) return null;
-  return { center, halfWidths, closed: false, rails: railsFromCenterline(center, halfWidths, false) };
+  return {
+    center,
+    halfWidths,
+    closed: false,
+    rails: railsFromCenterline(center, halfWidths, false),
+  };
 }
 
 /** Where two lines meet, or null when they are near parallel. */
@@ -280,7 +294,8 @@ export function splitColumnAtCorners(
   if (spec.closed || spec.center.length < 3) return [spec];
   const { center, halfWidths } = spec;
   const along: number[] = [0];
-  for (let i = 1; i < center.length; i++) along.push(along[i - 1] + distance(center[i - 1], center[i]));
+  for (let i = 1; i < center.length; i++)
+    along.push(along[i - 1] + distance(center[i - 1], center[i]));
   const total = along[along.length - 1];
 
   const pointAt = (s: number): Point => {
@@ -353,11 +368,9 @@ export function splitColumnAtCorners(
 }
 
 /** Underlay plus the visible satin pass, in stitching order. */
-export function generateColumnStitches(
-  spec: SatinColumnSpec,
-  settings: StitchSettings,
-): Point[][] {
+export function generateColumnStitches(spec: SatinColumnSpec, settings: StitchSettings): Point[][] {
   const runs = generateColumnUnderlay(spec, settings);
+  for (const run of runs) underlayRuns.add(run);
   const column = generateSatinFromCenterline(spec.center, spec.halfWidths, settings, {
     closed: spec.closed,
   });
@@ -368,7 +381,12 @@ export function generateColumnStitches(
 function reverseSpec(spec: SatinColumnSpec): SatinColumnSpec {
   const center = [...spec.center].reverse();
   const halfWidths = [...spec.halfWidths].reverse();
-  return { center, halfWidths, closed: spec.closed, rails: railsFromCenterline(center, halfWidths, spec.closed) };
+  return {
+    center,
+    halfWidths,
+    closed: spec.closed,
+    rails: railsFromCenterline(center, halfWidths, spec.closed),
+  };
 }
 
 /**

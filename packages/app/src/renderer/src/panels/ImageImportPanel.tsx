@@ -1,3 +1,5 @@
+import { useCompileRevision } from '../state/use-compiled-pattern.js';
+import { LetteringImport } from './LetteringImport.js';
 import {
   useEffect,
   useMemo,
@@ -6,8 +8,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
-  compileDesignDocument,
   createDesignDocument,
+  MATERIAL_SETTINGS,
+  createLayerId,
   createImageTraceLayer,
   hoopSizeUnits,
   threadToHex,
@@ -41,7 +44,6 @@ import {
   SliderField,
 } from '../components/controls.js';
 
-
 type SheetResult = Extract<ImageImportWorkerResponse, { type: 'sheet-result' }>['scan'];
 type EditableCell = SheetCellDescriptor & { edited: boolean };
 
@@ -53,7 +55,14 @@ async function decodeFile(name: string, data: Uint8Array): Promise<DecodedImage 
   const decoded = name.toLowerCase().endsWith('.svg')
     ? await rasterizeSvg(name, data, 1024)
     : await decodeRgbaImage(name, data);
-  return decoded ?? 'unreadable';
+  if (!decoded) return 'unreadable';
+  decoded.original = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(new Blob([new Uint8Array(data)]));
+  });
+  return decoded;
 }
 
 async function pickImage(): Promise<DecodedImage | null | 'unreadable'> {
@@ -156,6 +165,10 @@ function DesignImport(): JSX.Element {
   const [mergeSimilar, setMergeSimilar] = useState(true);
   const [widthMm, setWidthMm] = useState(Math.round(hoop.widthMm * 0.7));
   const [showOriginal, setShowOriginal] = useState(false);
+  const [material, setMaterial] = useState<keyof typeof MATERIAL_SETTINGS>('woven40');
+  const [vector, setVector] = useState(false);
+  const [preset, setPreset] =
+    useState<Extract<ImageImportWorkerRequest, { type: 'trace-design' }>['preset']>('auto');
   const [dragOver, setDragOver] = useState(false);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const requestId = useRef(0);
@@ -187,6 +200,7 @@ function DesignImport(): JSX.Element {
     const worker = createImportWorker();
     const id = ++requestId.current;
     setBusy(true);
+    setResult(null);
     setError(null);
     worker.onmessage = (event: MessageEvent<ImageImportWorkerResponse>) => {
       const message = event.data;
@@ -213,6 +227,7 @@ function DesignImport(): JSX.Element {
     const request: ImageImportWorkerRequest = {
       id,
       type: 'trace-design',
+      preset,
       image: source.image,
       profile,
       widthMm,
@@ -222,9 +237,22 @@ function DesignImport(): JSX.Element {
       smoothing,
       mergeSimilar,
     };
-    worker.postMessage(request);
-    return () => worker.terminate();
-  }, [source, profile, widthMm, autoColors, colors, backgroundMode, smoothing, mergeSimilar]);
+    const timer = setTimeout(() => worker.postMessage(request), 160);
+    return () => {
+      clearTimeout(timer);
+      worker.terminate();
+    };
+  }, [
+    source,
+    preset,
+    profile,
+    widthMm,
+    autoColors,
+    colors,
+    backgroundMode,
+    smoothing,
+    mergeSimilar,
+  ]);
 
   const usedColors = autoColors ? (recommendation?.colors ?? colors) : colors;
 
@@ -234,36 +262,62 @@ function DesignImport(): JSX.Element {
     const hoopSize = hoopSizeUnits(hoop, hoopOrientation);
     const dx = (hoopSize.width - result.width) / 2;
     const dy = (hoopSize.height - result.height) / 2;
-    return result.colors.map((traced, index) =>
-      createImageTraceLayer(shiftRegions(traced.regions, dx, dy), {
-        name: `${baseNameOf(source.name)} — ${traced.color.description ?? threadToHex(traced.color)}`,
-        index: layerCount + index,
-        thread: traced.color,
-        source: {
-          name: source.name,
-          dataUrl: source.dataUrl,
-          width: source.image.width,
-          height: source.image.height,
-        },
-        traceOptions: { profile, colors: usedColors, backgroundMode, smoothing, widthMm },
-      }),
+    const groupId = createLayerId('group');
+    return result.colors.flatMap((traced, index) =>
+      traced.regions.map((region, i) => ({
+        ...createImageTraceLayer(shiftRegions([region], dx, dy), {
+          name: `${baseNameOf(source.name)} — ${traced.color.description ?? threadToHex(traced.color)}`,
+          index: layerCount + index,
+          thread: traced.color,
+          traceOptions: {
+            profile,
+            material,
+            preset,
+            colors: usedColors,
+            backgroundMode,
+            smoothing,
+            widthMm,
+          },
+        }),
+        settings: MATERIAL_SETTINGS[material],
+        groupId,
+        adaptive: preset !== 'legacy',
+        source:
+          i === 0 && index === 0
+            ? {
+                name: source.name,
+                dataUrl: source.dataUrl,
+                original: source.original,
+                width: source.image.width,
+                height: source.image.height,
+              }
+            : undefined,
+      })),
     );
     // `layerCount` only picks default colours, which every traced layer overrides.
-  }, [result, source, hoop, hoopOrientation, profile, usedColors, backgroundMode, smoothing, widthMm]);
+  }, [
+    result,
+    material,
+    preset,
+    source,
+    hoop,
+    hoopOrientation,
+    profile,
+    usedColors,
+    backgroundMode,
+    smoothing,
+    widthMm,
+  ]);
 
   /**
    * The real stitches. Compiled by the same code that writes the machine file,
    * so what this shows is what will be sewn — not a coloured tracing of it.
    */
-  const stitched = useMemo(() => {
-    if (layers.length === 0) return null;
-    try {
-      const document = createDesignDocument({ hoop });
-      return compileDesignDocument({ ...document, hoopOrientation, layers });
-    } catch {
-      return null;
-    }
-  }, [layers, hoop, hoopOrientation]);
+  const previewDocument = useMemo(
+    () => (layers.length ? { ...createDesignDocument({ hoop }), hoopOrientation, layers } : null),
+    [layers, hoop, hoopOrientation],
+  );
+  const { result: stitched, compiling, error: compileError } = useCompileRevision(previewDocument);
 
   useEffect(() => {
     const canvas = previewRef.current;
@@ -283,13 +337,13 @@ function DesignImport(): JSX.Element {
     drawPattern(context, fitView(stitched.bounds, width, height), stitched.pattern, {
       showJumps: false,
     });
-  }, [stitched, showOriginal]);
+  }, [stitched, showOriginal, vector]);
 
   const addToDesign = (): void => {
     if (layers.length === 0) return;
     addLayers(layers);
     toast(
-      `Added ${layers.length} colour${layers.length === 1 ? '' : 's'} from ${source?.name ?? 'the picture'}`,
+      `Added ${layers.length} object${layers.length === 1 ? '' : 's'} from ${source?.name ?? 'the picture'}`,
       'success',
     );
     setSource(null);
@@ -333,7 +387,61 @@ function DesignImport(): JSX.Element {
 
       {source && (
         <>
+          {busy && (
+            <button
+              type="button"
+              onClick={() => {
+                setSource(null);
+                setBusy(false);
+              }}
+            >
+              Cancel conversion
+            </button>
+          )}
+          <LetteringImport
+            key={source.dataUrl.slice(-80) + source.name}
+            image={source.image}
+            widthMm={widthMm}
+          />
           <PanelSection title="2. Size and colours">
+            <label>
+              Fabric and thread
+              <select
+                value={material}
+                onChange={(e) => setMaterial(e.target.value as keyof typeof MATERIAL_SETTINGS)}
+              >
+                <option value="woven40">Stabilized woven · 40 wt</option>
+                <option value="woven60">Stabilized woven · 60 wt</option>
+                <option value="knit40">Stabilized knit · 40 wt</option>
+              </select>
+            </label>
+            <label>
+              Artwork preset
+              <select
+                value={preset}
+                onChange={(e) => {
+                  const v = e.target.value as typeof preset;
+                  setPreset(v);
+                  setSmoothing(v === 'text' || v === 'line' || v === 'logo' ? 0 : 1);
+                  setMergeSimilar(v !== 'text' && v !== 'line');
+                  setProfile(
+                    v === 'text' || v === 'line' || v === 'photo'
+                      ? 'maximum-detail'
+                      : 'stitch-ready',
+                  );
+                  setBackgroundMode(v === 'photo' ? 'keep' : 'auto');
+                  if (v === 'mini') setWidthMm(20);
+                }}
+              >
+                <option value="auto">Automatic</option>
+                <option value="mini">Miniature boutique</option>
+                <option value="logo">Logos and flat art</option>
+                <option value="text">Text and lettering</option>
+                <option value="line">Fine lines</option>
+                <option value="photo">Photographic</option>
+                <option value="legacy">Stitch-ready classic</option>
+              </select>
+            </label>
             <NumberField
               label="Width on the fabric"
               unit="mm"
@@ -395,11 +503,26 @@ function DesignImport(): JSX.Element {
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={!showOriginal}
-                  className={showOriginal ? '' : 'mini-active'}
-                  onClick={() => setShowOriginal(false)}
+                  aria-selected={!showOriginal && !vector}
+                  className={showOriginal || vector ? '' : 'mini-active'}
+                  onClick={() => {
+                    setVector(false);
+                    setShowOriginal(false);
+                  }}
                 >
                   Stitches
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={vector && !showOriginal}
+                  className={vector && !showOriginal ? 'mini-active' : ''}
+                  onClick={() => {
+                    setVector(true);
+                    setShowOriginal(false);
+                  }}
+                >
+                  Vector
                 </button>
                 <button
                   type="button"
@@ -416,10 +539,31 @@ function DesignImport(): JSX.Element {
             <div className="trace-preview-frame">
               {showOriginal ? (
                 <img src={source.dataUrl} alt="The original picture" />
+              ) : vector && result ? (
+                <svg
+                  width="100%"
+                  style={{ maxHeight: 320 }}
+                  viewBox={`0 0 ${result.width} ${result.height}`}
+                >
+                  {result.colors.map((c, i) => (
+                    <path
+                      key={i}
+                      fillRule="evenodd"
+                      fill={threadToHex(c.color)}
+                      d={c.regions
+                        .flatMap((r) => [r.outer, ...r.holes])
+                        .map((r) => 'M' + r.map((p) => p.x + ',' + p.y).join(' ') + 'Z')
+                        .join(' ')}
+                    />
+                  ))}
+                </svg>
               ) : (
                 <canvas ref={previewRef} className="trace-preview" />
               )}
-              {busy && <span className="trace-busy">Working out the stitches…</span>}
+              {compileError && <p className="warn small">{compileError}</p>}
+              {(busy || (previewDocument && compiling)) && (
+                <span className="trace-busy">Working out the stitches…</span>
+              )}
             </div>
             {result && (
               <>
@@ -465,7 +609,7 @@ function DesignImport(): JSX.Element {
                 <button
                   type="button"
                   className="primary wide"
-                  disabled={busy || layers.length === 0}
+                  disabled={busy || compiling || !stitched?.totalStitches}
                   onClick={addToDesign}
                 >
                   <UiIcon name="add" size={18} /> Add to design

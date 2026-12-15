@@ -1,22 +1,25 @@
-# Embroider Design 0.8.3
+# Embroider Design 0.8.4
 
-Install and uninstall fixes for the Linux packages. The app itself is unchanged.
+- Imported pictures now support adaptive texture cleanup, small detail preservation,
+  editable grouped regions, material choices and a vector comparison.
+- Regenerated all 120 Laine Store templates. The 20 mm spring kite now compiles
+  to three color blocks, nine jumps and three trims. Results vary by artwork.
+- Lettering uses the final design dimensions during stitching. Recognize English
+  locally or select a local language file, then correct the text and choose a font.
+- Switch between realistic embroidery and technical stitches in Preview.
+  Compiling runs in a worker. Export waits for the latest geometry.
+- Fixed VP3 travel between separate runs within one color.
+- Native Linux builds now check GitHub at startup and every 30 minutes.
+  Download the offered package and install it with the system installer.
+  Windows and AppImage users retain background downloads.
 
-**Fixes**
-- The `.rpm` installs on openSUSE, which 0.8.2 and earlier did not.
-- The `.deb` no longer installs a stand-in sound library on a minimal Ubuntu
-  24.04, where the app then crashed at launch.
-- Removing the `.rpm` no longer reports a failed `%postun` scriptlet. Updating
-  from 0.8.2 or earlier may report it one last time, from the old package; it is
-  harmless.
-- The install guide covers older downloads in the same folder, which make the
-  `*` in the install command match two files.
-
-**Installing the `.rpm` on Fedora**, from the folder you downloaded it to:
+**Upgrading from an earlier Linux package** requires downloading the matching
+.deb or .rpm once. On Fedora use the following command from the download folder.
 
 ```bash
-sudo dnf install ./embroider-design-0.8.3.x86_64.rpm
+sudo dnf install ./embroider-design-0.8.4.x86_64.rpm
 ```
 
-As with every embroidery file, test-stitch on scrap fabric before using an
-important garment or finished item.
+Recognition requires review. Test on scrap fabric with your intended stabilizer
+before stitching a garment. The miniature settings have been evaluated in
+software and still need physical sew-outs.

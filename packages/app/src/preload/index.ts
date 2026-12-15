@@ -47,6 +47,7 @@ const api: EmbroiderApi = {
   },
   confirmDiscard: (name: string) => ipcRenderer.invoke(IPC.confirmDiscard, name),
 
+  recognizeLettering: (png, custom) => ipcRenderer.invoke(IPC.recognizeLettering, png, custom),
   getUpdateState: () => ipcRenderer.invoke(IPC.getUpdateState),
   checkForUpdates: () => ipcRenderer.invoke(IPC.checkForUpdates),
   installUpdate: () => {

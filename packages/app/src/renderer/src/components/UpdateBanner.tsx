@@ -24,6 +24,22 @@ export function useUpdateState(): UpdateState {
 export function UpdateBanner({ state }: { state: UpdateState }): JSX.Element | null {
   const [dismissed, setDismissed] = useState<string | null>(null);
 
+  if (state.status === 'available') {
+    if (dismissed === state.version) return null;
+    return (
+      <div className="update-banner">
+        <span>
+          Version {state.version} is available. Open the download with your system installer.
+        </span>
+        <button type="button" className="primary" onClick={() => window.embroider.installUpdate()}>
+          Download .{state.kind}
+        </button>
+        <button type="button" onClick={() => setDismissed(state.version)}>
+          Later
+        </button>
+      </div>
+    );
+  }
   if (state.status === 'ready') {
     const key = `ready-${state.version ?? ''}`;
     if (dismissed === key) return null;

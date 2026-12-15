@@ -81,15 +81,23 @@ function writeStitchBlock(out: ByteWriter, block: Vp3Block, startX: number, star
 
   let lastX = startX;
   let lastY = startY;
+  let cut = false;
+  let sewn = false;
   for (const stitch of block.stitches) {
     if (stitch.command === StitchCommand.TRIM) {
-      out.writeBytes([0x80, 0x03]);
+      if (!cut) out.writeBytes([0x80, 0x03]);
+      cut = true;
       continue;
     }
-    if (stitch.command !== StitchCommand.STITCH && stitch.command !== StitchCommand.SEQUIN) {
-      // Jumps and stops carry no VP3 record; the gap lands in the next delta.
-      continue;
-    }
+    // An internal jump needs an explicit cut and travel delta. Folding it
+    // into the following stitch would sew a line across a hole.
+    if (stitch.command === StitchCommand.JUMP) {
+      if (!sewn) continue;
+      if (!cut) out.writeBytes([0x80, 0x03]);
+    } else if (stitch.command === StitchCommand.STITCH || stitch.command === StitchCommand.SEQUIN) {
+      sewn = true;
+    } else continue;
+    cut = false;
     const dx = Math.round(stitch.x - lastX);
     const dy = Math.round(stitch.y - lastY);
     lastX += dx;

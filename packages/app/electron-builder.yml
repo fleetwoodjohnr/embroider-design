@@ -11,6 +11,9 @@ files:
   # resources/icon.png beside the app and expects it unpacked from the asar.
   - resources/icon.png
 asarUnpack:
+  - node_modules/@tesseract.js-data/eng/**/*
+  - node_modules/tesseract.js/**/*
+  - node_modules/tesseract.js-core/**/*
   - resources/**
 # The bundled typefaces. These are read from disk by path at runtime, so they
 # have to sit beside the app rather than inside the asar archive — a font

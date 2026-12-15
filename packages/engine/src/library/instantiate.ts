@@ -99,8 +99,7 @@ export function instantiateShape(
   options: InstantiateOptions = {},
 ): ShapeLayer[] {
   const transform = placementTransform(shape, box);
-  const groupId =
-    shape.parts.length > 1 ? (options.groupId ?? createLayerId('group')) : undefined;
+  const groupId = shape.parts.length > 1 ? (options.groupId ?? createLayerId('group')) : undefined;
   const baseIndex = options.index ?? 0;
 
   return shape.parts.map((part, i) => {
@@ -110,6 +109,11 @@ export function instantiateShape(
       thread: options.thread ?? (part.color ? threadFromHex(part.color, part.name) : undefined),
       stitchType: part.stitchType,
     });
-    return { ...layer, transform, ...(groupId ? { groupId } : {}) };
+    return {
+      ...layer,
+      adaptive: shape.id.startsWith('laine-'),
+      transform,
+      ...(groupId ? { groupId } : {}),
+    };
   });
 }

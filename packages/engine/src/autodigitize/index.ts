@@ -8,3 +8,5 @@ export * from './sheet-background.js';
 export * from './sheet-cluster.js';
 export * from './sheet.js';
 export * from './profiles.js';
+export * from './analysis.js';
+export * from './facets.js';

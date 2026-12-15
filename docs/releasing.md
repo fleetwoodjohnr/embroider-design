@@ -88,10 +88,9 @@ there is only ever one release to upload into.
    reporting that they are up to date. If you ever build the installer by hand
    and attach it to a release yourself, attach `latest.yml` too.
 
-   The `.deb` and `.rpm` never update themselves. `latest-linux.yml` lists them
-   as well as the AppImage, but installing one means replacing files under
-   `/opt` as root, so those installs get new versions through the package
-   manager. The app knows this and does not check.
+   The native Linux builds check the public GitHub releases/latest API.
+   Their package-type marker selects a matching asset. They offer the
+   download in a browser and leave installation to the system installer.
 
    `releaseType: release` in `electron-builder.yml` means the release is created
    already published rather than as a draft — the default would be `draft`.

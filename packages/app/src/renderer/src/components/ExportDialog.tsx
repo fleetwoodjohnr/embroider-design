@@ -84,7 +84,10 @@ export function ExportDialog({ compiled }: { compiled: CompileResult | null }): 
         data,
       );
       if (saved) {
-        toast(`Saved ${format.name} (${(data.length / 1024).toFixed(0)} KB) to ${saved}`, 'success');
+        toast(
+          `Saved ${format.name} (${(data.length / 1024).toFixed(0)} KB) to ${saved}`,
+          'success',
+        );
         setOpen(false);
       }
     } catch (caught) {
@@ -126,7 +129,9 @@ export function ExportDialog({ compiled }: { compiled: CompileResult | null }): 
             {MACHINES.map((entry) => (
               <label
                 key={entry.id}
-                className={entry.id === machine ? 'machine-option machine-active' : 'machine-option'}
+                className={
+                  entry.id === machine ? 'machine-option machine-active' : 'machine-option'
+                }
               >
                 <input
                   type="radio"
@@ -183,6 +188,12 @@ export function ExportDialog({ compiled }: { compiled: CompileResult | null }): 
                       compiled.bounds.maxY - compiled.bounds.minY,
                     ).toFixed(1)} mm`
                   : '—'}
+              </dd>
+              <dt>Thread path</dt>
+              <dd>{compiled.quality.threadMetres?.toFixed(2)} m</dd>
+              <dt>Jumps / trims</dt>
+              <dd>
+                {compiled.quality.jumps} / {compiled.quality.trims}
               </dd>
               <dt>Sewing time</dt>
               <dd>about {formatDuration(compiled.estimatedMinutes)}</dd>

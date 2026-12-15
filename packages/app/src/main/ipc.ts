@@ -1,3 +1,4 @@
+import { recognizeLettering } from './ocr.js';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
@@ -78,6 +79,7 @@ async function loadFile(path: string): Promise<LoadedFile> {
 }
 
 export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void {
+  ipcMain.handle(IPC.recognizeLettering, (_, png, custom) => recognizeLettering(png, custom));
   ipcMain.handle(IPC.version, () => app.getVersion());
 
   ipcMain.handle(IPC.openProject, async (): Promise<LoadedText | null> => {

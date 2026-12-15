@@ -41,6 +41,7 @@ export interface FontInstallFile {
  * build reports, and the UI should say so plainly rather than showing an error.
  */
 export type UpdateState =
+  | { status: 'available'; version: string; kind: string }
   | { status: 'idle'; message?: string }
   | { status: 'checking' }
   | { status: 'current'; version?: string; message?: string }
@@ -127,6 +128,10 @@ export interface EmbroiderApi {
   confirmDiscard(name: string): Promise<'save' | 'discard' | 'cancel'>;
 
   /** Where the app is in the update cycle right now. */
+  recognizeLettering(
+    png: Uint8Array,
+    custom: boolean,
+  ): Promise<{ text: string; confidence: number } | null>;
   getUpdateState(): Promise<UpdateState>;
   /** Checks GitHub now, rather than waiting for the next scheduled check. */
   checkForUpdates(): Promise<UpdateState>;
@@ -163,6 +168,7 @@ export const IPC = {
   closeWindow: 'window:close',
   menuCommand: 'menu:command',
   closeRequested: 'window:close-requested',
+  recognizeLettering: 'ocr:read',
   getUpdateState: 'update:state',
   checkForUpdates: 'update:check',
   installUpdate: 'update:install',

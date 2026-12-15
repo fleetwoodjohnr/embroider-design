@@ -14,6 +14,7 @@ export interface DecodedImage {
   image: RgbaImage;
   /** Downscaled copy kept in the project file so it can be re-traced later. */
   dataUrl: string;
+  original?:string;
 }
 
 /**

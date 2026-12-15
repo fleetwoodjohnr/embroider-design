@@ -140,10 +140,13 @@ void app.whenReady().then(async () => {
     );
 
     // Export a PES, then read it back in.
-    const before = await layerCount();
+
     nextSave = join(work, 'smoke.pes');
+    await waitFor(`document.querySelector('.topbar button.primary:enabled') !== null`, 'compilation of placed layers');
+    const before = await layerCount();
     await click('.topbar button.primary', 'Export');
     await waitFor(`document.querySelector('dialog[open] .machine-list') !== null`, 'the export dialog');
+    await waitFor(`document.querySelector('dialog[open] .modal-footer button.primary:enabled') !== null`, 'the latest compile before export');
     await click('dialog[open] .modal-footer button.primary');
     check(await toastSays('Saved'), 'Export writes a file');
     const pes = await stat(nextSave).catch(() => null);
@@ -161,7 +164,8 @@ void app.whenReady().then(async () => {
     nextOpen = `${nextSave}.embd`;
     menu('open');
     check(await toastSays('Opened smoke.embd'), 'the saved design opens');
-    check((await layerCount()) !== before, 'the reopened design has the imported stitches too');
+    await waitFor(`document.querySelector('.topbar button.primary:enabled') !== null`, 'the reopened compile');
+    check(saved.includes('"kind": "stitch"') && (await layerCount()) !== before, 'the reopened design has the imported stitches too');
   } catch (error) {
     console.error(error);
     failures++;

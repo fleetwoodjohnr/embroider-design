@@ -7,6 +7,8 @@ fonts. No GPL-licensed code or assets are used anywhere in this project.
 
 | Package | License | Used for |
 |---|---|---|
+| tesseract.js / tesseract.js-core | Apache-2.0 | Offline OCR and WebAssembly runtime |
+| @tesseract.js-data/eng | MIT package, Apache-2.0 English traineddata | Bundled English recognition |
 | electron | MIT | Desktop app shell |
 | react / react-dom | MIT | UI rendering |
 | zustand | MIT | Editor state/store |

@@ -130,14 +130,15 @@ function connectRows(
   tolerance: number,
 ): Point[] | null {
   const length = distance(from, to);
-  if (length <= stitchLength) return [];
+  if (length < 1e-6) return [];
   // Along a straight edge the turn runs *on* the outline, where an inside test
   // is a coin toss; within a row spacing of the outline counts as inside.
-  const inside = [0.25, 0.5, 0.75].every((t) => {
+  const samples = Math.max(4, Math.ceil(length / Math.max(1, tolerance / 2)));
+  const inside = Array.from({ length: samples - 1 }, (_, i) => (i + 1) / samples).every((t) => {
     const p = lerp(from, to, t);
     return (
       pointInPolygonWithHoles(p, rings[0], rings.slice(1)) ||
-      rings.some((ring) => distanceToPolyline(p, ring, true) <= tolerance)
+      distanceToPolyline(p, rings[0], true) <= tolerance
     );
   });
   if (!inside) return null;

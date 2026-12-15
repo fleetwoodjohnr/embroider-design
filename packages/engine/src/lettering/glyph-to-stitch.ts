@@ -29,12 +29,14 @@ export interface GlyphStitchOptions {
   stitchType?: StitchType;
   /** Curve flattening error in design units. */
   tolerance?: number;
+  matrix?: ReturnType<typeof compose>;
 }
 
 export interface GlyphStitches {
   char: string;
   /** Index into `TextLayout.glyphs`. */
   index: number;
+  missingRegions: number;
   regions: RegionStitchResult[];
   /** Every run from every region of this glyph, in stitching order. */
   runs: Point[][];
@@ -95,7 +97,7 @@ export function generateGlyphStitches(
   const runs: Point[][] = [];
   for (const region of regions) {
     const result = generateRegionStitches(
-      regionToRings(region),
+      regionToRings(region).map((r) => (options.matrix ? applyToPoints(options.matrix, r) : r)),
       options.settings,
       options.stitchType ?? 'auto',
     );
@@ -103,7 +105,13 @@ export function generateGlyphStitches(
     results.push(result);
     for (const run of result.runs) runs.push(run);
   }
-  return { char: glyph.char, index, regions: results, runs };
+  return {
+    char: glyph.char,
+    index,
+    regions: results,
+    runs,
+    missingRegions: regions.length - results.length,
+  };
 }
 
 /** Lays the text out and digitizes it in one call. */
@@ -122,6 +130,7 @@ export function generateTextStitches(
     const placed = layout.glyphs[index];
     if (placed.char === ' ' || placed.char === '\t') continue;
     const stitched = generateGlyphStitches(font, placed, index, layout.size, options);
+    if (stitched.missingRegions && !empty.includes(placed.char)) empty.push(placed.char);
     if (stitched.runs.length === 0) {
       if (!empty.includes(placed.char)) empty.push(placed.char);
       continue;

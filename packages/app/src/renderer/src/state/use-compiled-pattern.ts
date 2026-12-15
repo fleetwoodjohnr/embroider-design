@@ -1,88 +1,75 @@
-import { useEffect, useRef, useState } from 'react';
-import {
-  compileDesignDocument,
-  type CompileResult,
-  type DesignDocument,
-} from '@embroider-design/engine';
+import { useEffect, useState } from 'react';
+import { EmbPattern, type CompileResult, type DesignDocument } from '@embroider-design/engine';
 import { useDocumentStore } from './document-store.js';
 import { useFontStore } from './font-store.js';
-
-/**
- * Recompiles the design when it changes, and not before.
- *
- * Digitizing is not cheap — a page of lettering is a few hundred milliseconds
- * of skeletonisation — so this debounces, and it never runs during a drag.
- * Preview and export share the single result, which is what keeps "what you
- * see" and "what you export" the same thing by construction.
- */
-
-const DEBOUNCE_MS = 180;
 
 export interface CompileState {
   result: CompileResult | null;
   compiling: boolean;
-  /** How long the last compile took, shown in the status bar. */
   durationMs: number;
   error: string | null;
 }
+const pending: CompileState = { result: null, compiling: true, durationMs: 0, error: null };
 
-export function useCompiledPattern(): CompileState {
-  const document = useDocumentStore((state) => state.document);
-  const loadedFonts = useFontStore((state) => state.loaded);
-  const entryFor = useFontStore((state) => state.entryFor);
-  const ensureLoaded = useFontStore((state) => state.ensureLoaded);
-
-  const [state, setState] = useState<CompileState>({
-    result: null,
-    compiling: false,
-    durationMs: 0,
-    error: null,
-  });
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Any font a text layer names has to be parsed before the compile can use
-  // it; kick that off here and let the resulting store update retrigger us.
+/** A document revision owns its worker. Termination cancels even synchronous geometry work. */
+export function useCompileRevision(document: DesignDocument | null): CompileState {
+  const catalog = useFontStore((s) => s.catalog);
+  const [state, setState] = useState<CompileState & { revision?: DesignDocument }>(pending);
   useEffect(() => {
-    for (const layer of document.layers) {
-      if (layer.kind !== 'text') continue;
-      const entry = entryFor(layer.font);
-      if (entry && !loadedFonts.has(entry.path)) void ensureLoaded(entry.path);
-    }
-  }, [document, loadedFonts, entryFor, ensureLoaded]);
-
-  useEffect(() => {
-    if (timer.current) clearTimeout(timer.current);
-    setState((previous) => ({ ...previous, compiling: true }));
-
-    timer.current = setTimeout(() => {
-      const started = performance.now();
-      try {
-        const result = compileDesignDocument(document as DesignDocument, {
-          resolveFont: (reference) => {
-            const entry = entryFor(reference);
-            return entry ? (loadedFonts.get(entry.path) ?? null) : null;
-          },
-        });
+    if (!document) return;
+    let active = true;
+    let worker: Worker | undefined;
+    const started = performance.now();
+    const finish = (result: CompileResult | null, error: string | null) => {
+      if (active)
         setState({
+          revision: document,
           result,
-          compiling: false,
+          error,
           durationMs: performance.now() - started,
-          error: null,
-        });
-      } catch (error) {
-        setState({
-          result: null,
           compiling: false,
-          durationMs: performance.now() - started,
-          error: error instanceof Error ? error.message : 'Could not generate stitches',
         });
-      }
-    }, DEBOUNCE_MS);
-
-    return () => {
-      if (timer.current) clearTimeout(timer.current);
+      worker?.terminate();
     };
-  }, [document, loadedFonts, entryFor]);
-
-  return state;
+    const timer = setTimeout(async () => {
+      try {
+        const paths = new Set<string>();
+        const layers = document.layers.map((layer) => {
+          if (layer.kind === 'image') return { ...layer, source: undefined };
+          if (layer.kind !== 'text') return layer;
+          const entry = useFontStore.getState().entryFor(layer.font);
+          if (!entry) return { ...layer, font: { ...layer.font, path: undefined } };
+          paths.add(entry.path);
+          void useFontStore.getState().ensureLoaded(entry.path);
+          return { ...layer, font: { ...layer.font, path: entry.path } };
+        });
+        const fonts: [string, Uint8Array][] = [];
+        for (const path of paths) {
+          const bytes = await window.embroider.readFontFile(path);
+          if (!active) return;
+          if (bytes) fonts.push([path, bytes]);
+        }
+        worker = new Worker(new URL('../workers/compile.worker.ts', import.meta.url), {
+          type: 'module',
+        });
+        worker.onerror = () => finish(null, 'Could not generate stitches');
+        worker.onmessage = ({ data }: { data: { result?: CompileResult; error?: string } }) => {
+          const r = data.result;
+          finish(r ? { ...r, pattern: new EmbPattern(r.pattern) } : null, data.error ?? null);
+        };
+        worker.postMessage({ document: { ...document, layers }, fonts });
+      } catch (e) {
+        finish(null, e instanceof Error ? e.message : 'Could not generate stitches');
+      }
+    }, 180);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      worker?.terminate();
+    };
+  }, [document, catalog]);
+  return state.revision === document ? state : pending;
+}
+export function useCompiledPattern(): CompileState {
+  return useCompileRevision(useDocumentStore((s) => s.document));
 }

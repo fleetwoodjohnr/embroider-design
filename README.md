@@ -25,8 +25,8 @@ version number. Then start **Embroider Design** from your Start menu or applicat
 
 The Windows app and the AppImage update themselves: they check for a new
 version every 30 minutes, download it in the background, and ask before
-restarting. The `.deb` and `.rpm` update by installing the new package the same
-way.
+restarting. Native Linux packages check automatically and offer the matching
+download for installation through the system installer.
 
 If the AppImage will not start, it usually needs FUSE 2 (`sudo apt install
 libfuse2t64` on Ubuntu 24.04, `sudo dnf install fuse-libs` on Fedora), or, on
@@ -198,3 +198,5 @@ MIT — see `LICENSE`. Third-party licenses are listed in
 Open Font License and 3 under Apache-2.0, each shipping with its own licence
 file. Lettering also uses the fonts already installed on your computer, which
 are never copied into a project or an exported design.
+
+See [Digitization and stitch-out checks](docs/digitization.md) for conversion and review guidance.

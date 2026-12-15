@@ -527,11 +527,19 @@ export function App(): JSX.Element {
             { label: 'Save', hint: 'Ctrl+S', onSelect: () => void saveProject() },
             { label: 'Save as…', hint: 'Ctrl+Shift+S', onSelect: () => void saveProject(true) },
             'separator',
-            { label: 'Picture to stitches…', hint: 'Ctrl+I', onSelect: () => commandRef.current('import-image') },
+            {
+              label: 'Picture to stitches…',
+              hint: 'Ctrl+I',
+              onSelect: () => commandRef.current('import-image'),
+            },
             { label: 'Open a machine file…', onSelect: () => void openEmbroideryFile() },
             { label: 'Add a font file…', onSelect: () => void addFontFile() },
             'separator',
-            { label: 'Export for your machine…', hint: 'Ctrl+E', onSelect: () => ui.getState().setExportOpen(true) },
+            {
+              label: 'Export for your machine…',
+              hint: 'Ctrl+E',
+              onSelect: () => ui.getState().setExportOpen(true),
+            },
           ]}
         >
           <UiIcon name="menu" size={18} /> File
@@ -776,7 +784,11 @@ export function App(): JSX.Element {
             <h2>{hasSelection ? 'Selection' : 'Your design'}</h2>
           </header>
           <div className="drawer-scroll">
-            {hasSelection ? <PropertiesPanel compiled={result} /> : <DesignSummary compiled={result} />}
+            {hasSelection ? (
+              <PropertiesPanel compiled={result} />
+            ) : (
+              <DesignSummary compiled={result} />
+            )}
           </div>
         </aside>
       </main>
@@ -812,7 +824,7 @@ export function App(): JSX.Element {
         )}
       </footer>
 
-      <ExportDialog compiled={result} />
+      <ExportDialog compiled={compile.compiling ? null : result} />
       <ShortcutsDialog />
       <DialogHost />
       <ToastHost />

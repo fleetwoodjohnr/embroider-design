@@ -20,6 +20,7 @@ import { toScreen } from './render.js';
 export interface PreviewOptions {
   /** Draw travel moves and trims. */
   showJumps?: boolean;
+  technical?: boolean;
   /** Stop after this many stitches, for playback. */
   upTo?: number;
   /** Only draw blocks whose index is in this set. */
@@ -51,7 +52,10 @@ export function drawPattern(
   const bounds = options.onlyBounds ?? null;
   const inBounds = (p: Point): boolean =>
     !bounds ||
-    (p.x >= bounds.minX - 1 && p.x <= bounds.maxX + 1 && p.y >= bounds.minY - 1 && p.y <= bounds.maxY + 1);
+    (p.x >= bounds.minX - 1 &&
+      p.x <= bounds.maxX + 1 &&
+      p.y >= bounds.minY - 1 &&
+      p.y <= bounds.maxY + 1);
 
   context.save();
   context.lineCap = 'round';
@@ -109,6 +113,57 @@ export function drawPattern(
     switch (stitch.command) {
       case StitchCommand.STITCH: {
         if (previous && blockVisible && inBounds(point) && inBounds(previous)) {
+          const fromScreen = toScreen(view, previous),
+            toScreenPoint = toScreen(view, point);
+          const dx = toScreenPoint.x - fromScreen.x,
+            dy = toScreenPoint.y - fromScreen.y;
+          const len = Math.hypot(dx, dy);
+          if (options.technical) {
+            flush();
+            currentStyle = '';
+            context.setLineDash([]);
+            context.lineWidth = 1;
+            context.strokeStyle = stitch.underlay ? '#36b9cc' : color;
+            context.fillStyle = context.strokeStyle;
+            context.beginPath();
+            context.moveTo(fromScreen.x, fromScreen.y);
+            context.lineTo(toScreenPoint.x, toScreenPoint.y);
+            if (len > 14) {
+              const x = fromScreen.x + dx * 0.55,
+                y = fromScreen.y + dy * 0.55;
+              context.moveTo(x - (dx * 4 + dy * 2) / len, y - (dy * 4 - dx * 2) / len);
+              context.lineTo(x, y);
+              context.lineTo(x - (dx * 4 - dy * 2) / len, y - (dy * 4 + dx * 2) / len);
+            }
+            context.stroke();
+            context.beginPath();
+            context.arc(toScreenPoint.x, toScreenPoint.y, 1.45, 0, Math.PI * 2);
+            context.fill();
+            break;
+          }
+          const diameter = 3 * view.zoom;
+          if (diameter >= SHADE_MIN_WIDTH && len > 0.1 && limit < 40000) {
+            flush();
+            currentStyle = '';
+            context.setLineDash([]);
+            const nx = -dy / len,
+              ny = dx / len;
+            const light = nx + ny > 0 ? -1 : 1;
+            for (const [offset, width, shade] of [
+              [0, 1, color],
+              [-0.31, 0.27, 'rgba(20,10,5,.18)'],
+              [0.19, 0.22, 'rgba(255,255,255,.26)'],
+            ] as const) {
+              const d = offset * diameter * light;
+              context.strokeStyle = shade;
+              context.lineWidth = diameter * width;
+              context.beginPath();
+              context.moveTo(fromScreen.x + d * nx, fromScreen.y + d * ny);
+              context.lineTo(toScreenPoint.x + d * nx, toScreenPoint.y + d * ny);
+              context.stroke();
+            }
+            break;
+          }
           if (currentStyle !== color) {
             beginPath(color, Math.max(1, 3 * view.zoom));
             currentStyle = color;

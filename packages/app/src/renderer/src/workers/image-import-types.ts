@@ -24,6 +24,7 @@ export type ImageImportWorkerRequest =
       type: 'trace-design';
       image: RgbaImage;
       profile: ImageTraceProfile;
+      preset: 'auto' | 'mini' | 'logo' | 'text' | 'line' | 'photo' | 'legacy';
       widthMm: number;
       autoColors: boolean;
       colors: number;

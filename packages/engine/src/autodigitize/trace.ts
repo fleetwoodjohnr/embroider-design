@@ -117,7 +117,17 @@ export function traceMaskRings(mask: Mask, options: TraceOptions = {}): Point[][
 
       if (ring.length < 4) continue;
       const smoothed = smoothIterations > 0 ? smoothPolyline(ring, smoothIterations, true) : ring;
-      const simplified = tolerance > 0 ? simplifyPolygon(smoothed, tolerance) : smoothed;
+      // Keep polygon corners when a small set of straight edges explains the mask.
+      const polygon = tolerance > 0 ? simplifyPolygon(ring, Math.max(scale, tolerance)) : ring;
+      const geometric =
+        polygon.length >= 3 &&
+        polygon.length <= 6 &&
+        Math.abs(polygonArea(polygon) - polygonArea(ring)) <= polygonArea(ring) * 0.025;
+      const simplified = geometric
+        ? polygon
+        : tolerance > 0
+          ? simplifyPolygon(smoothed, tolerance)
+          : smoothed;
       if (simplified.length < 3) continue;
       if (minArea > 0 && polygonArea(simplified) < minArea) continue;
       rings.push(simplified);

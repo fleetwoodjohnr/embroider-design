@@ -133,6 +133,12 @@ export function resolveStitchSettings(partial: PartialStitchSettings = {}): Stit
   return settings;
 }
 
+export const MATERIAL_SETTINGS: Record<'woven40' | 'woven60' | 'knit40', PartialStitchSettings> = {
+  woven40: {},
+  woven60: { fillSpacing: 3.4, satinDensity: 3.4, minSatinWidth: 6, pullCompensation: 1.5 },
+  knit40: { fillSpacing: 4.5, satinDensity: 4.4, pullCompensation: 2.5, underlay: { inset: 5 } },
+};
+
 export function degreesToRadians(degrees: number): number {
   return (degrees * Math.PI) / 180;
 }

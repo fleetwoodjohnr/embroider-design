@@ -16,6 +16,8 @@ import { distance, type Point } from '../geometry/point.js';
 
 /** Below this gap (0.1 mm units) a run's ends count as the same point. */
 const CLOSED_EPSILON = 1;
+// Track pass identity without changing the public point-array API.
+export const underlayRuns = new WeakSet<readonly Point[]>();
 
 export function isClosedRun(run: readonly Point[]): boolean {
   return run.length > 3 && distance(run[0], run[run.length - 1]) <= CLOSED_EPSILON;
@@ -57,6 +59,7 @@ export function orientRunsFrom(runs: readonly (readonly Point[])[], from: Point)
   let cursor = from;
   for (const run of runs) {
     const oriented = orientRun(run, cursor);
+    if (underlayRuns.has(run)) underlayRuns.add(oriented);
     if (oriented.length > 0) cursor = oriented[oriented.length - 1];
     out.push(oriented);
   }

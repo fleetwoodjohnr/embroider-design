@@ -213,9 +213,9 @@ It will never restart itself. When an update is ready it shows a banner and
 waits: click **Restart** when it suits you, or the update applies quietly the
 next time you quit. **Help ▸ Check for updates** checks on demand.
 
-The `.deb` and `.rpm` update the usual way for those packages: download the new
-one from the releases page and install it over the old one with the same
-command you used the first time.
+From 0.8.4, installed Debian and RPM packages also check GitHub automatically.
+Click Download, then open the package with your system installer. Older native
+versions need a one-time download from GitHub to enable these notifications.
 
 ## Where your files live
 
@@ -252,7 +252,7 @@ Uninstalling does not delete your designs, exported files or settings.
 | A placed icon is one flat colour | You selected the group and changed its thread. Ungroup with Ctrl+Shift+G to colour the pieces separately. |
 | The stitch check lists something | Click it in the status bar: each item says what it found and what to do about it. |
 | The machine will not read the file | Confirm the format is one your machine takes, and that the file is at the top level of the USB stick, not in a folder. |
-| Updates say "unavailable" | You are running a `.deb` or `.rpm` (update through the releases page) or a development build. |
+| Updates say "unavailable" | Check that this is a packaged build. Native Linux builds before 0.8.4 require a manual download. |
 
 ## Before you trust a big design
 

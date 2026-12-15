@@ -48,6 +48,8 @@ import {
  */
 
 export interface AutoDigitizeOptions extends QuantizeOptions {
+  /** Preserve significant tiny marks and fit colour seams on a shared lattice. */
+  preserveFeatures?: boolean;
   /** Finished design width in 0.1 mm units. Height follows the aspect ratio. */
   targetWidth: number;
   /** Longest side of the working raster, in pixels. */
@@ -175,7 +177,6 @@ function entriesConsumedBy(mask: Mask, indices: Uint8Array, paletteSize: number)
   return consumed;
 }
 
-
 /** A colour holding this share of its entry's pixels is that entry's real colour. */
 const DOMINANT_SHARE = 0.3;
 
@@ -240,7 +241,25 @@ function mergePalette(
   palette: readonly ThreadColor[],
   indices: Uint8Array,
   threshold: number,
+  width?: number,
 ): Uint8Array {
+  // Protect adjacent solid patches from colour-only merging. A true antialias
+  // ribbon has no interior at the scale of a 3 by 3 neighbourhood.
+  const touching = new Set<number>();
+  const interiors = new Uint32Array(palette.length);
+  if (width) {
+    for (let i = width + 1; i < indices.length - width - 1; i++) {
+      if (i % width === 0 || i % width === width - 1) continue;
+      const c = indices[i];
+      let solid = true;
+      for (const n of [i - 1, i + 1, i - width, i + width]) {
+        if (indices[n] === c) continue;
+        solid = false;
+        touching.add(c * 256 + indices[n]);
+      }
+      if (solid) interiors[c]++;
+    }
+  }
   const counts = new Array<number>(palette.length).fill(0);
   for (let i = 0; i < indices.length; i++) counts[indices[i]]++;
   const order = palette.map((_, index) => index).sort((a, b) => counts[b] - counts[a]);
@@ -248,7 +267,9 @@ function mergePalette(
   const representatives: number[] = [];
   for (const entry of order) {
     const into = representatives.find(
-      (rep) => threadDistance(palette[rep], palette[entry]) < threshold,
+      (rep) =>
+        threadDistance(palette[rep], palette[entry]) < threshold &&
+        !(interiors[rep] > 8 && interiors[entry] > 8 && touching.has(rep * 256 + entry)),
     );
     if (into === undefined) {
       representatives.push(entry);
@@ -260,11 +281,7 @@ function mergePalette(
   return remap;
 }
 
-function maskForIndex(
-  indices: Uint8Array,
-  target: number,
-  background: Mask,
-): Mask {
+function maskForIndex(indices: Uint8Array, target: number, background: Mask): Mask {
   const mask = createMask(background.width, background.height);
   for (let i = 0; i < indices.length; i++) {
     mask.data[i] = indices[i] === target && background.data[i] === 0 ? 1 : 0;
@@ -324,11 +341,14 @@ export function autoDigitizeImage(
   // by its square while `unitsPerPixel` shrinks linearly, so the physical
   // sizes they describe stay put.
   const pixelTotal = working.width * working.height;
-  const minBlobPixels = Math.max(2, Math.round(pixelTotal * MIN_BLOB_SHARE));
+  const minBlobPixels = options.preserveFeatures
+    ? Math.max(2, Math.min(12, Math.round(0.06 / unitsPerPixel ** 2)))
+    : Math.max(2, Math.round(pixelTotal * MIN_BLOB_SHARE));
   const minRegionArea =
     mmToUnits(1) * mmToUnits(1) * (options.minRegionAreaMm2 ?? DEFAULT_MIN_REGION_MM2);
   /** The same keep-threshold the post-trace box filter applies, in pixels. */
-  const minRegionPixels = minRegionArea / (unitsPerPixel * unitsPerPixel);
+  const keepArea = options.preserveFeatures ? Math.min(minRegionArea, 6) : minRegionArea;
+  const minRegionPixels = keepArea / (unitsPerPixel * unitsPerPixel);
 
   // Smooth before finding the ground: smoothing folds the anti-aliasing
   // ribbons along colour boundaries into the solid colours beside them, and
@@ -337,7 +357,12 @@ export function autoDigitizeImage(
   // square window affordable at the slider's top end.
   const remap =
     (options.mergeThreshold ?? 0) > 0
-      ? mergePalette(quantized.palette, quantized.indices, options.mergeThreshold ?? 0)
+      ? mergePalette(
+          quantized.palette,
+          quantized.indices,
+          options.mergeThreshold ?? 0,
+          options.preserveFeatures ? working.width : undefined,
+        )
       : null;
   const mergedAway = new Set<number>();
   let source = quantized.indices;
@@ -373,9 +398,7 @@ export function autoDigitizeImage(
       const [r, g, b] = borderColor(working);
       const toEntry = (index: number): number => (remap ? remap[index] : index);
       backgroundIndex = toEntry(nearestPaletteIndex(quantized.palette, r, g, b));
-      const like = new Set(
-        [...backgroundLikeIndices(quantized.palette, [r, g, b])].map(toEntry),
-      );
+      const like = new Set([...backgroundLikeIndices(quantized.palette, [r, g, b])].map(toEntry));
       like.add(backgroundIndex);
       groundEntries = like;
       const flooded = floodBackgroundMask(indices, working.width, working.height, like);
@@ -396,9 +419,16 @@ export function autoDigitizeImage(
 
   // Blend strips between two colours go to those colours before the size
   // filter runs, so what is left of them can still be judged on its own.
-  indices = absorbBlendRibbons(indices, working.width, working.height, quantized.palette, background, {
-    maxThickness: FRINGE_MAX_THICKNESS * upscale,
-  }).indices;
+  indices = absorbBlendRibbons(
+    indices,
+    working.width,
+    working.height,
+    quantized.palette,
+    background,
+    {
+      maxThickness: FRINGE_MAX_THICKNESS * upscale,
+    },
+  ).indices;
 
   const reassigned = reassignSmallComponents(
     indices,
@@ -440,7 +470,7 @@ export function autoDigitizeImage(
     // overlap closes them: an overlap is invisible under opaque fills, a gap
     // shows fabric. The dilation never enters the background, so the outer
     // silhouette stays exact.
-    if (foregroundEntries > 1) {
+    if (foregroundEntries > 1 && !options.preserveFeatures) {
       const dilated = dilateMask(mask, 1);
       for (let i = 0; i < dilated.data.length; i++) {
         if (background.data[i] !== 0) dilated.data[i] = 0;
@@ -452,13 +482,13 @@ export function autoDigitizeImage(
       scale: unitsPerPixel,
       simplifyTolerance:
         options.simplifyTolerance ?? unitsPerPixel * (options.simplifyPixelRatio ?? 1),
-      minArea: minRegionArea * 0.25,
+      minArea: keepArea * 0.25,
       smoothIterations: options.contourSmoothing ?? 2,
     });
     const regions = groupRingsIntoRegions(rings).filter((region) => {
       const box = boundingBoxOfMany([region.outer]);
       if (!box) return false;
-      return (box.maxX - box.minX) * (box.maxY - box.minY) >= minRegionArea;
+      return (box.maxX - box.minX) * (box.maxY - box.minY) >= keepArea;
     });
 
     if (regions.length === 0) {
@@ -477,6 +507,21 @@ export function autoDigitizeImage(
   // shapes and the right sewing order, since detail belongs on top.
   colors.sort((a, b) => b.coverage - a.coverage);
 
+  const warnings: string[] = [];
+  if (backgroundMode === 'auto' && !removeBackground)
+    warnings.push('The background was kept because it could not be identified confidently.');
+  if (
+    options.preserveFeatures &&
+    colors.some((c) =>
+      c.regions.some((r) => {
+        const b = boundingBoxOfMany([r.outer]);
+        return b && (b.maxX - b.minX) * (b.maxY - b.minY) < minRegionArea;
+      }),
+    )
+  )
+    warnings.push(
+      'Small details may close up. Check lettering and dots at final size or enlarge the design.',
+    );
   return {
     colors,
     width: options.targetWidth,
@@ -487,10 +532,7 @@ export function autoDigitizeImage(
     rasterHeight: working.height,
     trimmedSourceBox: trimmed.sourceBox,
     backgroundConfidence,
-    warnings:
-      backgroundMode === 'auto' && !removeBackground
-        ? ['The background was kept because it could not be identified confidently.']
-        : [],
+    warnings,
   };
 }
 
@@ -501,13 +543,12 @@ export function autoDigitizeImage(
  * differ by less than any thread you can buy. Collapsing those saves a whole
  * thread change for no visible loss.
  */
-export function mergeSimilarColors(
-  result: AutoDigitizeResult,
-  threshold = 40,
-): AutoDigitizeResult {
+export function mergeSimilarColors(result: AutoDigitizeResult, threshold = 40): AutoDigitizeResult {
   const merged: TracedColor[] = [];
   for (const candidate of result.colors) {
-    const existing = merged.find((entry) => threadDistance(entry.color, candidate.color) < threshold);
+    const existing = merged.find(
+      (entry) => threadDistance(entry.color, candidate.color) < threshold,
+    );
     if (!existing) {
       merged.push({ ...candidate, regions: [...candidate.regions] });
       continue;

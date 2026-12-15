@@ -8,3 +8,4 @@ export * from './underlay.js';
 export * from './stitch-router.js';
 export * from './region.js';
 export * from './run-order.js';
+export * from './object-plan.js';

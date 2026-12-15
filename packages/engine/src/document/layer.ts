@@ -20,6 +20,8 @@ import type { ShapeGeometry } from './shapes.js';
 export type LayerKind = 'shape' | 'text' | 'image' | 'stitch';
 
 export interface LayerBase {
+  /** Recompute the physical stitch recipe after each geometry edit. */
+  adaptive?: boolean;
   id: string;
   name: string;
   kind: LayerKind;
@@ -83,6 +85,8 @@ export interface TraceSource {
   name: string;
   /** The downscaled source image, so a saved project can be re-traced. */
   dataUrl?: string;
+  /** Original encoded bytes, stored once on the first object of an import. */
+  original?:string;
   width: number;
   height: number;
 }
@@ -180,7 +184,10 @@ export function createTextLayer(
 
 export function createImageTraceLayer(
   regions: RingRegion[],
-  options: CreateLayerOptions & { source?: TraceSource; traceOptions?: Record<string, unknown> } = {},
+  options: CreateLayerOptions & {
+    source?: TraceSource;
+    traceOptions?: Record<string, unknown>;
+  } = {},
 ): ImageTraceLayer {
   const base = baseLayer('image', options.name ?? 'Traced shape', options.index ?? 0);
   return {
