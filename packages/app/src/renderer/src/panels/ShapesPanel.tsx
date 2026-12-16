@@ -443,7 +443,9 @@ export function ShapesPanel(): JSX.Element {
                 title={
                   selecting
                     ? shape.name
-                    : `${shape.name}${shape.parts.length > 1 ? ` — ${shape.parts.length} parts` : ''}`
+                    : `${shape.name}${shape.parts.length > 1 ? ` — ${shape.parts.length} parts` : ''}${
+                        shape.recommendedMm ? ` · sews best from ${shape.recommendedMm} mm` : ''
+                      }`
                 }
                 aria-pressed={selecting ? picked.has(shape.id) : undefined}
                 onClick={() =>

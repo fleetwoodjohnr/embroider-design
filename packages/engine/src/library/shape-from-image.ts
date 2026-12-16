@@ -54,6 +54,8 @@ export interface ShapeFromImageOptions {
    */
   keylineLast?: boolean;
   backgroundMode?: ImageBackgroundMode;
+  /** See `AutoDigitizeOptions.contours`. Default `pixel`. */
+  contours?: 'field' | 'pixel';
 }
 
 /**
@@ -124,6 +126,7 @@ export function libraryShapeFromImage(
     simplifyPixelRatio: profile.simplifyPixelRatio,
     minRegionAreaMm2: ((options.profile ? profile.minFeatureUnits : MIN_FEATURE_UNITS) / 10) ** 2,
     mergeThreshold: options.mergeThreshold ?? ((options.mergeSimilar ?? profile.mergeSimilar) ? 40 : 0),
+    contours: options.contours,
   });
   if (traced.colors.length === 0) return null;
 

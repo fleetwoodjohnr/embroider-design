@@ -64,6 +64,14 @@ describe('the shape catalogue', () => {
     expect(laine).toEqual(LAINE_SHAPES);
   });
 
+  it('tells every traced icon the size its details need', () => {
+    for (const shape of shapes.filter((s) => s.id.startsWith('laine-'))) {
+      expect(shape.minimumMm, shape.id).toBeGreaterThanOrEqual(20);
+      expect(shape.recommendedMm, shape.id).toBeGreaterThanOrEqual(shape.minimumMm ?? 0);
+      expect(shape.recommendedMm, shape.id).toBeLessThanOrEqual(150);
+    }
+  });
+
   it('gives every shape at least one part, and every part a name', () => {
     for (const shape of shapes) {
       expect(shape.parts.length, `${shape.id} has no parts`).toBeGreaterThan(0);

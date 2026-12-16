@@ -58,3 +58,24 @@ describe('assessStitchability', () => {
     );
   });
 });
+
+describe('assessStitchability on artwork that is not lettering', () => {
+  const square = (x0: number, y0: number, size: number) => [
+    { x: x0, y: y0 },
+    { x: x0 + size, y: y0 },
+    { x: x0 + size, y: y0 + size },
+    { x: x0, y: y0 + size },
+  ];
+
+  it('is not set by a thin rim or a speck of a hole', () => {
+    // A 40 mm block with a 0.1 mm hole of tracing noise, framed by a hairline
+    // rim of blend colour: a large box, next to no thread.
+    const block = { outer: square(20, 20, 400), holes: [square(200, 200, 1)] };
+    const rim = { outer: square(10, 10, 420), holes: [square(11, 11, 418)] };
+    const report = assessStitchability({
+      width: 440,
+      colors: [{ regions: [block] }, { regions: [rim] }] as never,
+    });
+    expect(report.recommendedWidthMm).toBeLessThanOrEqual(44);
+  });
+});

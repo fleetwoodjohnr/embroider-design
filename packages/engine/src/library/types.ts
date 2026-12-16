@@ -115,6 +115,13 @@ export interface LibraryShape {
   keywords?: string[];
   /** Sewn back to front: the first part is stitched first. */
   parts: LibraryPart[];
+  /**
+   * Width in mm from which every detail sews comfortably, and below which
+   * details close up or vanish. Estimates from `assessStitchability`, until a
+   * sew-out confirms them; absent on shapes that were never measured.
+   */
+  recommendedMm?: number;
+  minimumMm?: number;
 }
 
 /**

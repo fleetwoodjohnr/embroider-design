@@ -18,6 +18,15 @@ import { distance, type Point } from '../geometry/point.js';
 const CLOSED_EPSILON = 1;
 // Track pass identity without changing the public point-array API.
 export const underlayRuns = new WeakSet<readonly Point[]>();
+/** What kind of stitching a run is, for the preview's objects view. */
+export type RunKind = 'fill' | 'satin' | 'running';
+export const runKinds = new WeakMap<readonly Point[], RunKind>();
+
+/** Tags runs with their kind and returns them. */
+export function tagRuns<T extends readonly Point[]>(runs: T[], kind: RunKind): T[] {
+  for (const run of runs) if (!runKinds.has(run)) runKinds.set(run, kind);
+  return runs;
+}
 
 export function isClosedRun(run: readonly Point[]): boolean {
   return run.length > 3 && distance(run[0], run[run.length - 1]) <= CLOSED_EPSILON;
@@ -60,6 +69,8 @@ export function orientRunsFrom(runs: readonly (readonly Point[])[], from: Point)
   for (const run of runs) {
     const oriented = orientRun(run, cursor);
     if (underlayRuns.has(run)) underlayRuns.add(oriented);
+    const kind = runKinds.get(run);
+    if (kind) runKinds.set(oriented, kind);
     if (oriented.length > 0) cursor = oriented[oriented.length - 1];
     out.push(oriented);
   }

@@ -1,4 +1,4 @@
-import { underlayRuns } from './run-order.js';
+import { tagRuns, underlayRuns } from './run-order.js';
 import type { Point } from '../geometry/point.js';
 import { offsetPolygonSafe } from '../geometry/offset.js';
 import { generateColumnStitches, orderSatinColumns, regionToSatinColumns } from './auto-satin.js';
@@ -13,7 +13,8 @@ import type { StitchSettings, StitchType } from './settings.js';
 import { chooseStitchType, type ResolvedStitchType } from './stitch-router.js';
 import { generateFillUnderlay, generateSatinUnderlay } from './underlay.js';
 import { decomposeMixedRegion } from './decompose.js';
-import { boundingBoxOfMany } from '../geometry/path.js';
+import { boundingBoxOfMany, polylineLength } from '../geometry/path.js';
+import { measureRunCoverage } from './coverage.js';
 import type { SatinColumnSpec } from './auto-satin.js';
 
 /**
@@ -54,7 +55,7 @@ function fillRegion(rings: readonly (readonly Point[])[], settings: StitchSettin
   for (const run of runs) underlayRuns.add(run);
   const compensated = applyFillPullCompensation(rings, settings.pullCompensation);
   for (const run of generateTatamiFill(compensated, settings)) runs.push(run);
-  return runs;
+  return tagRuns(runs, 'fill');
 }
 
 /** Underlay then satin, for a column whose rails are already known. */
@@ -73,6 +74,12 @@ export function generateRegionStitches(
   requested: StitchType = 'auto',
   /** Where the needle is, so the first column starts near it. */
   start?: Point,
+  /**
+   * `strokes`: the shape is made of pen strokes — a glyph — and keeps satin
+   * even where its corners leave a little fabric bare, because a filled
+   * letter reads worse than a small notch at a corner.
+   */
+  options: { strokes?: boolean } = {},
 ): RegionStitchResult {
   const decision = chooseStitchType(rings, settings, requested);
 
@@ -83,7 +90,10 @@ export function generateRegionStitches(
     const columns = regionToSatinColumns(rings, settings);
     const runs: Point[][] = [];
     const local = detailSettings(rings, settings);
-    for (const column of orderSatinColumns(columns ?? [], start)) {
+    const ordered = orderSatinColumns(columns ?? [], start);
+    const stubs = stubColumns(ordered);
+    for (const column of ordered) {
+      if (stubs.has(column)) continue;
       const path = generateBeanStitch(column.center, local, { closed: column.closed });
       if (path.length >= 2) runs.push(path);
     }
@@ -113,6 +123,11 @@ export function generateRegionStitches(
       const runs = sewColumns(orderSatinColumns(columns, start), settings, rings);
       if (runs.length > 0) {
         const suffix = columns.length > 1 ? ` (${columns.length} columns)` : '';
+        const fill =
+          requested === 'auto' && !options.strokes
+            ? fillIfItCoversBetter(rings, runs, settings)
+            : null;
+        if (fill) return fill;
         return { runs, type: 'satin', reason: `${decision.reason}${suffix}` };
       }
     }
@@ -135,6 +150,8 @@ export function generateRegionStitches(
         runs.length > 0 ? runs[runs.length - 1][runs[runs.length - 1].length - 1] : start;
       runs.push(...sewColumns(orderSatinColumns(mixed.limbs, from), settings, rings));
       const limbs = mixed.limbs.length;
+      const fill = fillIfItCoversBetter(rings, runs, settings);
+      if (fill) return fill;
       return {
         runs,
         type: 'fill',
@@ -144,6 +161,44 @@ export function generateRegionStitches(
   }
 
   return { runs: fillRegion(rings, settings), type: 'fill', reason: decision.reason };
+}
+
+/** Share of a region left bare above which an automatic satin is second-guessed. */
+const SATIN_UNCOVERED = 0.04;
+/** Largest bare patch, in mm², that still counts as a notch where strokes meet. */
+const NOTCH_MM2 = 5;
+
+/**
+ * Satin follows a medial axis, and on an organic blob the axis has spurs:
+ * the columns fan out across lobes and leave fabric showing between them,
+ * which no amount of density fixes. When the satin leaves more than a few
+ * per cent of the region bare, a fill is generated too, and it is sewn if it
+ * covers at least twice as well without breaking into many more pieces.
+ * Returns the fill only when it wins.
+ */
+function fillIfItCoversBetter(
+  rings: readonly (readonly Point[])[],
+  runs: readonly Point[][],
+  settings: StitchSettings,
+): RegionStitchResult | null {
+  const top = runs.filter((run) => !underlayRuns.has(run));
+  const satin = measureRunCoverage([rings], top, settings.satinDensity);
+  if (!satin || satin.uncovered <= SATIN_UNCOVERED) return null;
+  const fill = fillRegion(rings, settings);
+  const fillTop = fill.filter((run) => !underlayRuns.has(run));
+  // A network of strokes — a web, a snowflake — fills as dozens of separate
+  // scraps, each a jump, and its satin's bare patches are only the notches
+  // where strokes meet: keep the satin. A bare patch bigger than a notch is a
+  // hole in the design, worth the extra pieces.
+  const fragments = fillTop.length > Math.max(2, top.length * 2);
+  if (fragments && satin.largestGapMm2 < NOTCH_MM2) return null;
+  const filled = measureRunCoverage([rings], fillTop, settings.satinDensity);
+  if (!filled || filled.uncovered >= satin.uncovered / 2) return null;
+  return {
+    runs: fill,
+    type: 'fill',
+    reason: `Satin would leave ${Math.round(satin.uncovered * 100)}% of this shape bare — filled instead`,
+  };
 }
 
 /**
@@ -162,6 +217,22 @@ function detailSettings(
   return length < settings.stitchLength ? { ...settings, stitchLength: length } : settings;
 }
 
+/** Under 0.3 mm a stitch cuts the thread rather than holds it. */
+const STUB_LENGTH = 3;
+
+/**
+ * A skeleton leaves stubs where hairlines meet and spurs off their sides: a
+ * bean along one too short to hold is three stitches piled on one spot.
+ * Skipped while the shape has longer lines to carry it; a shape that is
+ * nothing but stubs — a dot of a detail — keeps them.
+ */
+function stubColumns(columns: readonly SatinColumnSpec[]): Set<SatinColumnSpec> {
+  const stubs = columns.filter(
+    (column) => !column.closed && polylineLength(column.center) < STUB_LENGTH,
+  );
+  return new Set(stubs.length < columns.length ? stubs : []);
+}
+
 /**
  * Satin for columns wide enough to hold one, a bean down the centre for
  * those that are not. A serif's hairline joined to a broad stem is one region;
@@ -175,15 +246,17 @@ function sewColumns(
 ): Point[][] {
   const runs: Point[][] = [];
   const local = detailSettings(rings, settings);
+  const stubs = stubColumns(columns);
   for (const column of columns) {
     const widths = [...column.halfWidths].sort((a, b) => a - b);
     const width = widths[widths.length >> 1] * 2;
     if (width < settings.minSatinWidth * 0.75) {
+      if (stubs.has(column)) continue;
       const path = generateBeanStitch(column.center, local, { closed: column.closed });
-      if (path.length >= 2) runs.push(path);
+      if (path.length >= 2) runs.push(...tagRuns([path], 'running'));
       continue;
     }
-    for (const run of generateColumnStitches(column, settings)) runs.push(run);
+    for (const run of tagRuns(generateColumnStitches(column, settings), 'satin')) runs.push(run);
   }
   return runs;
 }

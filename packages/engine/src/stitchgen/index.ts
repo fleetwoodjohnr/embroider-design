@@ -11,3 +11,4 @@ export * from './run-order.js';
 export * from './object-plan.js';
 export * from './decompose.js';
 export * from './materials.js';
+export * from './coverage.js';

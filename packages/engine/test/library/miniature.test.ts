@@ -15,7 +15,10 @@ it.each([10, 15, 20, 25, 30, 40, 60])('replans the stock kite at %d mm', (mm) =>
     expect(r.quality.emptyLayers).toBe(0);
     expect(r.quality.longStitches).toBe(0);
     if (mm >= 20 && mm <= 40) {
-      expect(r.quality.jumps).toBeLessThanOrEqual(17);
+      // The panels are sharp triangles. Until 0.8.5 their inset failed and
+      // they sewed with no underlay; now each gets an edge run and a zigzag,
+      // two more jumps a panel, all inside it and under its fill.
+      expect(r.quality.jumps).toBeLessThanOrEqual(21);
       expect(
         r.layers
           .slice(0, 2)

@@ -29,6 +29,8 @@ function insetRings(
     // The outer ring shrinks; holes grow, so the underlay keeps clear of both.
     const delta = i === 0 ? -inset : inset;
     const adjusted = offsetPolygonSafe(rings[i], delta);
+    // Holes alone would read as the area to sew.
+    if (i === 0 && adjusted.length < 3) return [];
     if (adjusted.length >= 3) out.push(adjusted);
   }
   return out;

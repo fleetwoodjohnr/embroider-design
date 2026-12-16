@@ -44,6 +44,8 @@ export const ALL_STITCH_COMMANDS: readonly StitchCommand[] = Object.freeze(
 export interface StitchPoint {
   /** Diagnostic metadata only. Machine writers consume the commands. */
   underlay?: boolean;
+  /** Diagnostic: the kind of stitching this point belongs to. */
+  kind?: 'fill' | 'satin' | 'running';
   x: number;
   y: number;
   command: StitchCommand;

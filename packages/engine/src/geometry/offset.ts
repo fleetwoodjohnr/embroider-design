@@ -69,7 +69,12 @@ function offsetRingCore(ring: readonly Point[], delta: number, miterLimit: numbe
     }
     const t = cross(subtract(p2, p1), d2) / denom;
     const intersection = { x: p1.x + d1.x * t, y: p1.y + d1.y * t };
-    if (distance(intersection, ring[i]) > spikeLimit) {
+    // Only a corner the offset opens up can spike. Where the offset edges
+    // overlap instead — a notch an outset fills, a tip an inset blunts — their
+    // crossing is the exact corner, and a bevel's ends would land past the
+    // other edge, on the wrong side of the outline.
+    const opens = denom * delta > 0;
+    if (opens && distance(intersection, ring[i]) > spikeLimit) {
       out.push({ x: offsetEnds[prev].x, y: offsetEnds[prev].y });
       out.push({ x: offsetStarts[i].x, y: offsetStarts[i].y });
     } else {
@@ -121,6 +126,31 @@ function pruneOffsetArtifacts(
 }
 
 /**
+ * Whether an edge of the pruned ring strays to the wrong side of the original.
+ * Pruning drops vertices, and the chord left between two survivors can cut
+ * across a notch — the counter of an F — that the offset should have followed.
+ */
+function crossesOriginal(
+  ring: readonly Point[],
+  original: readonly Point[],
+  delta: number,
+): boolean {
+  if (original.length > PRUNE_VERTEX_LIMIT) return false;
+  const shouldBeInside = delta < 0;
+  const slack = Math.abs(delta) * 0.5;
+  return ring.some((a, i) => {
+    const b = ring[(i + 1) % ring.length];
+    return [0.25, 0.5, 0.75].some((t) => {
+      const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      return (
+        pointInPolygon(p, original) !== shouldBeInside &&
+        distanceToPolyline(p, original, true) > slack
+      );
+    });
+  });
+}
+
+/**
  * Offset with validity checks. Returns `[]` when the result is unusable —
  * typically because an inset consumed a region narrower than `2 * |delta|`.
  * Callers should treat `[]` as "skip this pass", never as "empty region".
@@ -139,6 +169,7 @@ export function offsetPolygonSafe(
 
   const pruned = pruneOffsetArtifacts(raw, original, delta);
   if (pruned.length < 3) return [];
+  if (crossesOriginal(pruned, original, delta)) return [];
 
   const originalSignedArea = polygonSignedArea(original);
   const newSignedArea = polygonSignedArea(pruned);

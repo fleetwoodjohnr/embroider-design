@@ -100,6 +100,8 @@ export function generateGlyphStitches(
       regionToRings(region).map((r) => (options.matrix ? applyToPoints(options.matrix, r) : r)),
       options.settings,
       options.stitchType ?? 'auto',
+      undefined,
+      { strokes: true },
     );
     if (result.runs.length === 0) continue;
     results.push(result);

@@ -1,6 +1,6 @@
 import { planObject } from '../stitchgen/object-plan.js';
 import { mergeOverlappingRings } from '../geometry/boolean.js';
-import { boundingBoxOfMany, type BoundingBox } from '../geometry/path.js';
+import { boundingBoxOfMany, pointInPolygonWithHoles, type BoundingBox } from '../geometry/path.js';
 import type { Point } from '../geometry/point.js';
 import { regionToRings } from '../geometry/regions.js';
 import { applyToPoint, applyToPoints, compose, translation } from '../geometry/transform.js';
@@ -13,14 +13,21 @@ import {
 } from '../pattern/pattern-builder.js';
 import { StitchCommand, type StitchPoint } from '../pattern/stitch.js';
 import { threadsEqual, type ThreadColor } from '../pattern/thread.js';
-import { unitsToMm } from '../pattern/units.js';
+import { mmToUnits, unitsToMm } from '../pattern/units.js';
 import { resolveStitchSettings, type StitchSettings } from '../stitchgen/settings.js';
 import {
   generateCenterlineStroke,
   generatePathStitches,
   generateRegionStitches,
 } from '../stitchgen/region.js';
-import { underlayRuns, orientRunsFrom, sewNearestFirst } from '../stitchgen/run-order.js';
+import {
+  orientRunsFrom,
+  runKinds,
+  sewNearestFirst,
+  tagRuns,
+  underlayRuns,
+  type RunKind,
+} from '../stitchgen/run-order.js';
 import type { ResolvedStitchType } from '../stitchgen/stitch-router.js';
 import { groupRingsIntoRegions, type RingRegion } from '../geometry/regions.js';
 import type { EmbroideryFont } from '../lettering/font.js';
@@ -29,6 +36,7 @@ import type { DesignDocument } from './design-document.js';
 import { validateHoopFit, type HoopFit } from './hoop.js';
 import type { FontReference, Layer } from './layer.js';
 import { shapeToOpenPaths, shapeToRings } from './shapes.js';
+import { measureCoverage, type CoverageReport } from '../stitchgen/coverage.js';
 
 /**
  * The one place a design becomes stitches.
@@ -51,6 +59,8 @@ export interface CompileContext {
   stitchesPerMinute?: number;
   /** Seconds a thread change costs, for the time estimate. */
   secondsPerColorChange?: number;
+  /** Measure thread coverage of the artwork. On unless set to false. */
+  coverage?: boolean;
 }
 
 export interface LayerCompileResult {
@@ -75,6 +85,13 @@ export interface QualityCheck {
   title: string;
   /** What to do about it, when there is something to do. */
   detail?: string;
+  /**
+   * `software`: a fact about the file, true on any machine. `physical`: a
+   * prediction about thread on fabric, which a sew-out confirms or refutes.
+   */
+  risk?: 'software' | 'physical';
+  /** A fix the app can apply in one click: these layers, sewn as running stitch. */
+  repair?: { action: 'running'; layerIds: string[]; label: string };
 }
 
 /**
@@ -95,6 +112,8 @@ export interface StitchQuality {
   checks: QualityCheck[];
   threadMetres?: number;
   peakPenetrationsPerMm2?: number;
+  /** Thread over the artwork's filled areas, with physical thread width. */
+  coverage?: CoverageReport;
 }
 
 /** 0.3 mm. Below row spacing, so a fill's row turns never count. */
@@ -136,15 +155,22 @@ function layerSettings(document: DesignDocument, layer: Layer): StitchSettings {
   });
 }
 
-/**
- * Stitches every region, nearest first from the needle, each pass starting
- * where the last one ended. Regions are picked by their outline's vertices,
- * which is where the first run of a region can begin.
- */
 /** A fill already planned in this design: where it is and which way its rows run. */
 interface PlannedFill {
   box: BoundingBox;
   angle: number;
+}
+
+/** The objects-view kind for a resolved stitch type. */
+function kindOfType(type: string): RunKind {
+  return type === 'fill' ? 'fill' : type === 'satin' ? 'satin' : 'running';
+}
+
+/** What the compile learns about the design as it goes. */
+interface DesignPlan {
+  fills: PlannedFill[];
+  /** Every area that sewed, for the coverage check. */
+  areas: RingRegion[];
 }
 
 /** Neighbouring fills closer than this in angle read as one surface. */
@@ -183,6 +209,11 @@ function separateFillAngle(angle: number, box: BoundingBox, planned: readonly Pl
   return angle;
 }
 
+/**
+ * Stitches every region, nearest first from the needle, each pass starting
+ * where the last one ended. Regions are picked by their outline's vertices,
+ * which is where the first run of a region can begin.
+ */
 function stitchRegions(
   regions: readonly RingRegion[],
   settings: StitchSettings,
@@ -190,25 +221,26 @@ function stitchRegions(
   result: LayerCompileResult,
   start: Point,
   adaptive?: Layer,
-  planned?: PlannedFill[],
+  plan?: DesignPlan,
 ): Point[][] {
+  const planned = plan?.fills;
   return sewNearestFirst(
     regions,
     (region) => region.outer,
     (region, from) => {
-      const plan = adaptive?.adaptive ? planObject(region) : null;
+      const object = adaptive?.adaptive ? planObject(region) : null;
       const box = boundingBoxOfMany([region.outer]);
-      if (plan && planned && box && adaptive?.settings.fillAngle === undefined) {
-        plan.settings.fillAngle = separateFillAngle(plan.settings.fillAngle ?? 0, box, planned);
+      if (object && planned && box && adaptive?.settings.fillAngle === undefined) {
+        object.settings.fillAngle = separateFillAngle(object.settings.fillAngle ?? 0, box, planned);
       }
-      const recipe = plan
+      const recipe = object
         ? resolveStitchSettings({
             ...settings,
-            ...plan.settings,
+            ...object.settings,
             ...adaptive?.settings,
             underlay: {
               ...settings.underlay,
-              ...plan.settings.underlay,
+              ...object.settings.underlay,
               ...adaptive?.settings.underlay,
             },
           })
@@ -216,13 +248,15 @@ function stitchRegions(
       const generated = generateRegionStitches(
         regionToRings(region),
         recipe,
-        stitchType === 'auto' && plan ? plan.stitchType : stitchType,
+        stitchType === 'auto' && object ? object.stitchType : stitchType,
         from,
       );
       result.types.push(generated.type);
       result.reasons.push(generated.reason);
+      tagRuns(generated.runs, kindOfType(generated.type));
       if (generated.runs.length === 0) result.emptyRegions++;
       if (planned && box && generated.type === 'fill') planned.push({ box, angle: recipe.fillAngle });
+      if (plan && generated.runs.length > 0) plan.areas.push(region);
       return generated.runs;
     },
     start,
@@ -234,7 +268,7 @@ function compileShapeLayer(
   settings: StitchSettings,
   result: LayerCompileResult,
   start: Point,
-  planned: PlannedFill[],
+  planned: DesignPlan,
 ): ColorRun[] {
   // Merged first: a part drawn as overlapping blobs is one filled area, and
   // stitching it as several would sew the seams twice in the same thread.
@@ -306,7 +340,10 @@ function compileTextLayer(
   );
   for (const warning of stitched.warnings) result.warnings.push(warning);
   for (const glyph of stitched.glyphs) {
-    for (const region of glyph.regions) result.types.push(region.type);
+    for (const region of glyph.regions) {
+      result.types.push(region.type);
+      tagRuns(region.runs, kindOfType(region.type));
+    }
   }
   if (stitched.glyphs.length > 0) {
     result.reasons.push(`${stitched.glyphs.length} glyphs digitized from the font outlines`);
@@ -321,7 +358,7 @@ function compileImageLayer(
   settings: StitchSettings,
   result: LayerCompileResult,
   start: Point,
-  planned: PlannedFill[],
+  planned: DesignPlan,
 ): ColorRun[] {
   const regions = layer.regions.map((region) => ({
     outer: applyToPoints(layer.transform, region.outer),
@@ -344,7 +381,7 @@ function compileImageLayer(
         const generated = generateCenterlineStroke(stroke.points, stroke.width, settings);
         result.types.push(generated.type);
         result.reasons.push(generated.reason);
-        return orientRunsFrom(generated.runs, at);
+        return orientRunsFrom(tagRuns(generated.runs, kindOfType(generated.type)), at);
       },
       from,
     );
@@ -394,7 +431,8 @@ export function compileDesignDocument(
 
   let imported = false;
   let previousThread: ThreadColor | null = null;
-  const planned: PlannedFill[] = [];
+  const planned: DesignPlan = { fills: [], areas: [] };
+  const covered = coveredAreas(document);
 
   for (const layer of document.layers) {
     const result: LayerCompileResult = {
@@ -479,12 +517,20 @@ export function compileDesignDocument(
       for (const run of entry.runs) {
         if (run.length < 2) continue;
         const begin = pattern.length;
-        appendStitchPath(pattern, run, { autoTrimDistance, tie: true });
-        if (underlayRuns.has(run)) {
-          for (let i = begin; i < pattern.length; i++) {
-            if (pattern.stitches[i].command === StitchCommand.STITCH)
-              pattern.stitches[i].underlay = true;
-          }
+        const crossesBare =
+          !pattern.isEmpty && travelCrossesBareFabric(pattern.lastPosition, run[0], covered);
+        appendStitchPath(pattern, run, {
+          autoTrimDistance,
+          tie: true,
+          trimBefore: crossesBare ? true : 'auto',
+        });
+        const underlay = underlayRuns.has(run);
+        const kind = runKinds.get(run) ?? 'running';
+        for (let i = begin; i < pattern.length; i++) {
+          const stitch = pattern.stitches[i];
+          if (stitch.command !== StitchCommand.STITCH) continue;
+          if (underlay) stitch.underlay = true;
+          if (kind) stitch.kind = kind;
         }
         result.stitchCount += run.length;
         layerRuns.push(run);
@@ -518,7 +564,13 @@ export function compileDesignDocument(
 
   return {
     pattern,
-    quality: assessQuality(pattern, layerResults, hoopFit, statistics.stitchCount),
+    quality: assessQuality(
+      pattern,
+      layerResults,
+      hoopFit,
+      statistics.stitchCount,
+      context.coverage === false ? null : measureCoverage(planned.areas, pattern),
+    ),
     layers: layerResults,
     warnings,
     bounds,
@@ -528,6 +580,78 @@ export function compileDesignDocument(
     estimatedMinutes,
   };
 }
+
+/**
+ * A travel shorter than this stays a jump wherever it goes: the machine
+ * barely lifts, and trimming costs a tie-off, a cut and a tie-in.
+ */
+const SHORT_TRAVEL = mmToUnits(2);
+/** Spacing of the samples a travel move is checked at. */
+const TRAVEL_SAMPLE = mmToUnits(0.5);
+
+interface CoveredArea {
+  region: RingRegion;
+  box: BoundingBox;
+}
+
+/**
+ * The filled areas of every visible shape and traced layer: the fabric the
+ * design will cover. Text is left out, so a jump over lettering is trimmed —
+ * the cautious answer.
+ */
+function coveredAreas(document: DesignDocument): CoveredArea[] {
+  const out: CoveredArea[] = [];
+  for (const layer of document.layers) {
+    if (!layer.visible) continue;
+    let regions: RingRegion[] = [];
+    if (layer.kind === 'image') {
+      regions = layer.regions.map((region) => ({
+        outer: applyToPoints(layer.transform, region.outer),
+        holes: region.holes.map((hole) => applyToPoints(layer.transform, hole)),
+      }));
+    } else if (layer.kind === 'shape') {
+      regions = groupRingsIntoRegions(
+        shapeToRings(layer.geometry).map((ring) => applyToPoints(layer.transform, ring)),
+      );
+    }
+    for (const region of regions) {
+      const box = boundingBoxOfMany([region.outer]);
+      if (box) out.push({ region, box });
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether a travel move would lay a float across fabric the design leaves
+ * bare — a letter's counter, the gap between two shapes. A jump over the
+ * design lies on thread, or under thread sewn later, which traps it; one over
+ * bare fabric is a loop someone has to clip by hand, so it is trimmed even
+ * though it is short.
+ */
+function travelCrossesBareFabric(from: Point, to: Point, areas: readonly CoveredArea[]): boolean {
+  const gap = Math.hypot(to.x - from.x, to.y - from.y);
+  if (gap <= SHORT_TRAVEL) return false;
+  const steps = Math.ceil(gap / TRAVEL_SAMPLE);
+  const minX = Math.min(from.x, to.x);
+  const maxX = Math.max(from.x, to.x);
+  const minY = Math.min(from.y, to.y);
+  const maxY = Math.max(from.y, to.y);
+  const nearby = areas
+    .filter(({ box }) => box.maxX >= minX && box.minX <= maxX && box.maxY >= minY && box.minY <= maxY)
+    .map(({ region }) => region);
+  // The ends sit on stitches; only the open stretch between them matters.
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const p = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+    if (!nearby.some((region) => pointInPolygonWithHoles(p, region.outer, region.holes))) return true;
+  }
+  return false;
+}
+
+/** Above this share of bare artwork, with a patch at least this big, coverage is a problem. */
+const UNCOVERED_SHARE = 0.05;
+const UNCOVERED_PATCH_MM2 = 1;
 
 /** Large enough that a home machine is going to be at it for most of an hour. */
 const MANY_STITCHES = 30000;
@@ -542,6 +666,7 @@ export function assessQuality(
   layers: readonly LayerCompileResult[],
   hoopFit: HoopFit,
   stitchCount: number,
+  coverage: CoverageReport | null = null,
 ): StitchQuality {
   const cells = new Map<string, number>();
   let peak = 0;
@@ -599,6 +724,7 @@ export function assessQuality(
   if (peak > 24)
     checks.push({
       level: 'warn',
+      risk: 'physical',
       title: 'Concentrated needle penetrations',
       detail: `Up to ${peak} in one square mm. Inspect overlapping layers and tight turns.`,
     });
@@ -608,6 +734,7 @@ export function assessQuality(
         level: 'warn',
         title: layer.name,
         detail: 'Some regions did not sew. Increase the size or change stitch type.',
+        repair: { action: 'running', layerIds: [layer.layerId], label: 'Sew as running stitch' },
       });
   checks.push(
     hoopFit.fits
@@ -616,18 +743,20 @@ export function assessQuality(
   );
   checks.push(
     longStitches === 0
-      ? { level: 'ok', title: 'No long, loose stitches' }
+      ? { level: 'ok', risk: 'physical', title: 'No long, loose stitches' }
       : {
           level: 'warn',
+          risk: 'physical',
           title: `${plural(longStitches, 'stitch')} longer than ${unitsToMm(LONG_STITCH_UNITS)} mm`,
           detail: 'Long stitches can snag. Switch that part to a fill, or make it narrower.',
         },
   );
   checks.push(
     shortStitches === 0
-      ? { level: 'ok', title: 'No tiny stitches' }
+      ? { level: 'ok', risk: 'physical', title: 'No tiny stitches' }
       : {
           level: 'warn',
+          risk: 'physical',
           title: `${plural(shortStitches, 'tiny stitch')} under ${unitsToMm(SHORT_STITCH_UNITS)} mm`,
           detail: 'Very short stitches can cut the thread. Enlarge the smallest details.',
         },
@@ -637,6 +766,13 @@ export function assessQuality(
       level: 'warn',
       title: `${plural(emptyLayers, 'layer')} will not sew`,
       detail: 'They are too small or too thin to stitch. Enlarge or delete them.',
+      repair: {
+        action: 'running',
+        layerIds: layers
+          .filter((layer) => layer.skipped && layer.warnings.length > 0 && layer.stitchCount === 0)
+          .map((layer) => layer.layerId),
+        label: 'Sew them as running stitch',
+      },
     });
   }
   if (stitchCount > MANY_STITCHES) {
@@ -653,6 +789,21 @@ export function assessQuality(
         ? 'No thread trims needed'
         : `${plural(trims, 'trim')}, inspect ties before sewing`,
   });
+  if (coverage) {
+    const share = Math.round(coverage.uncovered * 100);
+    checks.push(
+      coverage.uncovered > UNCOVERED_SHARE && coverage.largestGapMm2 > UNCOVERED_PATCH_MM2
+        ? {
+            level: 'warn',
+            risk: 'physical',
+            title: `${share}% of the artwork has no thread over it`,
+            detail: `The largest bare patch is ${coverage.largestGapMm2.toFixed(1)} mm². Gaps show between colours and inside thin parts sewn as a single line; enlarge the design or use a denser stitch there.`,
+          }
+        : { level: 'ok', risk: 'physical', title: `Thread covers ${100 - share}% of the artwork` },
+    );
+  }
+  // Checks that did not say are facts about the file.
+  for (const check of checks) check.risk ??= 'software';
 
   return {
     shortStitches,
@@ -664,6 +815,7 @@ export function assessQuality(
     checks,
     threadMetres: pattern.getStatistics().threadLength / 10000,
     peakPenetrationsPerMm2: peak,
+    ...(coverage ? { coverage } : {}),
   };
 }
 

@@ -2,6 +2,7 @@ import { distance, lerp, type Point } from '../geometry/point.js';
 import { distanceToPolyline, pointInPolygonWithHoles } from '../geometry/path.js';
 import { concentricInsets } from '../geometry/offset.js';
 import { groupSegmentsIntoRuns, scanFillSegments, type FillSegment } from '../geometry/scanline.js';
+import { DEFAULT_AUTO_TRIM_UNITS } from '../pattern/pattern-builder.js';
 import { degreesToRadians, type StitchSettings } from './settings.js';
 import { mergeShortStitches } from './running-stitch.js';
 
@@ -111,7 +112,77 @@ export function generateTatamiFill(
     }
     if (path.length >= 2) runs.push(path);
   }
-  return runs;
+  return chainSections(runs, rings, stitchLength, spacing, settings.minStitchLength);
+}
+
+/**
+ * Longest travel run between two sections of one fill: the distance below
+ * which the move would otherwise be a jump left loose on top. Travel lies on
+ * rows already sewn, as a line of the fill's own colour: a short one hides in
+ * the texture, a long one draws a stroke across the shape, so past this the
+ * sections part and the move is trimmed.
+ */
+const MAX_SECTION_TRAVEL = DEFAULT_AUTO_TRIM_UNITS;
+/** How far outside the outline a travel point may stray: 0.3 mm, about where row ends sit. */
+const EDGE_TOLERANCE = 3;
+
+/**
+ * Sews a fill's sections nearest first, each from whichever end is closer,
+ * and travels between them inside the shape where a straight line stays in
+ * it and is short. Sewn in the order the scan closed them, a lobed shape hops back and
+ * forth across itself, and every hop past the trim distance costs a cut and
+ * two ties. The travel is the fill's own colour inside its own outline.
+ */
+function chainSections(
+  sections: Point[][],
+  rings: readonly (readonly Point[])[],
+  stitchLength: number,
+  spacing: number,
+  minStitch: number,
+): Point[][] {
+  if (sections.length < 2) return sections;
+  const left = sections.slice(1);
+  const out: Point[][] = [];
+  let path = [...sections[0]];
+  while (left.length > 0) {
+    const tail = path[path.length - 1];
+    let best = 0;
+    let reverse = false;
+    let bestDistance = Infinity;
+    left.forEach((section, index) => {
+      const head = distance(tail, section[0]);
+      const end = distance(tail, section[section.length - 1]);
+      if (Math.min(head, end) < bestDistance) {
+        bestDistance = Math.min(head, end);
+        best = index;
+        reverse = end < head;
+      }
+    });
+    const next = left.splice(best, 1)[0];
+    if (reverse) next.reverse();
+    // Strictly inside: an underlay's wide row spacing as the tolerance would
+    // let travel cut straight across a narrow counter.
+    const travel =
+      bestDistance <= MAX_SECTION_TRAVEL
+        ? connectRows(tail, next[0], stitchLength, rings, Math.min(spacing, EDGE_TOLERANCE))
+        : null;
+    if (travel === null) {
+      out.push(path);
+      path = [...next];
+    } else {
+      // Where sections meet, a point within a stitch length of the one before
+      // makes a stitch too short to hold: drop it. Only the join is touched.
+      const joined = [...travel, ...next];
+      const zone = travel.length + 2;
+      joined.forEach((point, index) => {
+        const last = path[path.length - 1];
+        const tiny = index < zone && index < joined.length - 1 && distance(last, point) < minStitch;
+        if (!tiny) path.push(point);
+      });
+    }
+  }
+  out.push(path);
+  return out;
 }
 
 /**

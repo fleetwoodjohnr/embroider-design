@@ -14,6 +14,8 @@ import {
   writePattern,
 } from '../../src/formats/format-registry.js';
 import type { FormatId } from '../../src/formats/common/format-types.js';
+import { compileDesignDocument, createDesignDocument } from '../../src/document/index.js';
+import { instantiateShape, shapeById } from '../../src/library/index.js';
 
 function squarePath(x: number, y: number, size: number, spacing: number): Point[] {
   const corners: Point[] = [
@@ -193,5 +195,26 @@ describe('format detection', () => {
   it('reads a sniffed file without being told the format', () => {
     const pes = writePattern(fixturePattern(), 'pes');
     expect(readPattern(pes).getColorBlockCount()).toBe(2);
+  });
+});
+
+describe('a compiled design round-trips through every format', () => {
+  // Seven colours, fill, satin limbs, running detail, ties and trims: what the
+  // app really writes, rather than a hand-built pattern.
+  const shape = shapeById('laine-more-seasonal-minis-fall-apple-cider');
+  if (!shape) throw new Error('Missing the apple cider mug');
+  const layers = instantiateShape(shape, { x: 0, y: 0, width: 400, height: 400 });
+  const compiled = compileDesignDocument({ ...createDesignDocument(), layers });
+
+  it.each(FORMATS.map((format) => [format.id, format] as const))('%s', (id, format) => {
+    const readBack = format.read(format.write(compiled.pattern));
+    readBack.normalize();
+    expectPositionsClose(
+      sewnPositions(readBack),
+      expectedPositions(compiled.pattern),
+      id === 'vp3' ? 2 : 1,
+    );
+    // DST and EXP mark colour changes as stops, which still separate the blocks.
+    expect(readBack.getColorBlockCount()).toBe(compiled.pattern.getColorBlockCount());
   });
 });

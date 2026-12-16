@@ -150,6 +150,8 @@ export interface FieldTraceOptions {
   /** See `ContourOptions`. */
   cornerAngle?: number;
   fairPasses?: number;
+  /** Arc length, in pixels, a corner's turn is measured over. Default 2.5. */
+  cornerReach?: number;
   /** Only cells inside this pixel box (inclusive) can hold a crossing. */
   box?: { minX: number; minY: number; maxX: number; maxY: number };
 }
@@ -303,7 +305,7 @@ export function traceFieldContours(
       tolerance > 0
         ? simplifyContour(ring, tolerance, {
             cornerAngle: options.cornerAngle,
-            cornerReach: scale * 2.5,
+            cornerReach: scale * (options.cornerReach ?? 2.5),
             fairPasses: options.fairPasses,
           })
         : ring;

@@ -118,7 +118,7 @@ function summarize(e, r, extra) {
     emptyRegions: r.layers.reduce((sum, l) => sum + (l.emptyRegions ?? 0), 0),
     long: r.quality.longStitches,
     short: r.quality.shortStitches,
-    coverage: r.quality.coverage,
+    coverage: r.quality.coverage ? 1 - r.quality.coverage.uncovered : null,
     warnings: r.quality.checks.filter((c) => c.level === 'warn').map((c) => c.title + (c.detail ? ': ' + c.detail : '')),
   };
 }
@@ -139,8 +139,13 @@ async function render(window, file, title, rows, url) {
  }
  await Promise.all([...document.images].map(i=>i.decode()));
  })()`);
+  // The sheet's window is shorter than the canvas: grow it for the capture.
+  const [width, height] = window.getContentSize();
+  window.setContentSize(1220, 1040);
   await new Promise((ok) => setTimeout(ok, 300));
-  await writeFile(join(out, file), (await window.webContents.capturePage()).toPNG());
+  const shot = await window.webContents.capturePage({ x: 0, y: 0, width: 1220, height: 1040 });
+  await writeFile(join(out, file), shot.toPNG());
+  window.setContentSize(width, height);
 }
 
 /**
@@ -151,15 +156,20 @@ async function render(window, file, title, rows, url) {
 async function renderDetail(window, file, row, crop) {
   const [x0, y0, x1, y1] = crop;
   await window.webContents.executeJavaScript(`(()=>{
- document.body.innerHTML='<canvas width="1220" height="1040" style="width:1220px;height:1040px;background:#efe9dc"></canvas>';
+ document.body.style.margin='0';document.body.style.overflow='hidden';document.body.innerHTML='<canvas width="1220" height="1040" style="display:block;width:1220px;height:1040px;background:#efe9dc"></canvas>';
  const p=new preview.EmbPattern(${JSON.stringify(row.pattern)});const b=p.getBounds();
  const w=(b.maxX-b.minX),h=(b.maxY-b.minY);
  const minX=b.minX+w*${x0},minY=b.minY+h*${y0},spanX=w*${x1 - x0},spanY=h*${y1 - y0};
  const zoom=Math.min(1180/spanX,1000/spanY);const view={zoom,panX:20-minX*zoom,panY:20-minY*zoom};
  preview.drawPattern(document.querySelector('canvas').getContext('2d'),view,p,{technical:false,showJumps:false});
  })()`);
+  // The sheet's window is shorter than the canvas: grow it for the capture.
+  const [width, height] = window.getContentSize();
+  window.setContentSize(1220, 1040);
   await new Promise((ok) => setTimeout(ok, 300));
-  await writeFile(join(out, file), (await window.webContents.capturePage()).toPNG());
+  const shot = await window.webContents.capturePage({ x: 0, y: 0, width: 1220, height: 1040 });
+  await writeFile(join(out, file), shot.toPNG());
+  window.setContentSize(width, height);
 }
 
 async function run() {
@@ -288,6 +298,13 @@ async function run() {
       }
     }
     await render(window, shape.id + '.png', `${shape.name} · ${renderSize} mm`, rows, sources.get(shape.id));
+    if (process.env.REVIEW_DETAIL) {
+      const crop = process.env.REVIEW_DETAIL === '1' ? [0, 0, 1, 1] : process.env.REVIEW_DETAIL.split(',').map(Number);
+      for (const row of rows) {
+        await renderDetail(window, `${shape.id}-${row.summary.version.toLowerCase()}-detail.png`, row, crop);
+      }
+      await window.loadFile(page);
+    }
   }
   window.destroy();
 }

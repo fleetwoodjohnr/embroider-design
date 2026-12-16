@@ -619,6 +619,11 @@ export function autoDigitizeImage(
           options.simplifyTolerance ?? unitsPerPixel * (options.simplifyPixelRatio ?? 1),
         minArea: keepArea * 0.25,
         fairPasses: (options.contourSmoothing ?? 2) * 2,
+        // A partition's edge steps a whole source pixel at a time, and the
+        // upscale makes each step several pixels: measured any closer, every
+        // step is a corner and fairing is pinned to the staircase.
+        cornerReach: 4 * upscale,
+        cornerAngle: 60,
         box: maskBox(mask),
       });
     } else {

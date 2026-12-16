@@ -11,11 +11,13 @@ import {
   createDesignDocument,
   FABRICS,
   materialSettings,
+  threadWidthUnits,
   type FabricId,
   type MaterialKey,
   type StitchabilityReport,
   type ThreadWeight,
   createLayerId,
+  geometry,
   layersFromTrace,
   hoopSizeUnits,
   threadToHex,
@@ -55,8 +57,10 @@ function baseNameOf(fileName: string): string {
 }
 
 async function decodeFile(name: string, data: Uint8Array): Promise<DecodedImage | 'unreadable'> {
+  // Vector art is drawn at 2048 px: flat inks unmix to sub-pixel edges, so
+  // the extra resolution is what keeps a hairline that 1024 px would blur.
   const decoded = name.toLowerCase().endsWith('.svg')
-    ? await rasterizeSvg(name, data, 1024)
+    ? await rasterizeSvg(name, data, 2048)
     : await decodeRgbaImage(name, data);
   if (!decoded) return 'unreadable';
   decoded.original = await new Promise<string>((resolve, reject) => {
@@ -163,11 +167,15 @@ function DesignImport(): JSX.Element {
   const [smoothing, setSmoothing] = useState(1);
   const [mergeSimilar, setMergeSimilar] = useState(true);
   const [widthMm, setWidthMm] = useState(Math.round(hoop.widthMm * 0.7));
-  const [showOriginal, setShowOriginal] = useState(false);
+  const [replacedLetters, setReplacedLetters] = useState(false);
+  // A new picture starts with its own lettering.
+  useEffect(() => setReplacedLetters(false), [source]);
+  const [view, setView] = useState<'stitches' | 'objects' | 'vector' | 'original' | 'compare'>(
+    'stitches',
+  );
   const [fabric, setFabric] = useState<FabricId>('woven-cotton');
   const [threadWeight, setThreadWeight] = useState<ThreadWeight>(40);
   const material: MaterialKey = `${fabric}-${threadWeight}`;
-  const [vector, setVector] = useState(false);
   const [preset, setPreset] =
     useState<Extract<ImageImportWorkerRequest, { type: 'trace-design' }>['preset']>('auto');
   const [dragOver, setDragOver] = useState(false);
@@ -180,7 +188,7 @@ function DesignImport(): JSX.Element {
       return;
     }
     setSource(picked);
-    setShowOriginal(false);
+    setView('stitches');
     setError(null);
   };
 
@@ -267,7 +275,17 @@ function DesignImport(): JSX.Element {
     const dx = (hoopSize.width - result.width) / 2;
     const dy = (hoopSize.height - result.height) / 2;
     const groupId = createLayerId('group');
-    return layersFromTrace(result, {
+    // Letters replaced by editable text are left out, so nothing sews twice.
+    const trace = replacedLetters
+      ? {
+          ...result,
+          colors: result.colors.map((c) => ({
+            ...c,
+            regions: c.regions.filter((region) => region.role !== 'letter'),
+          })),
+        }
+      : result;
+    return layersFromTrace(trace, {
       name: baseNameOf(source.name),
       index: layerCount,
       offset: { x: dx, y: dy },
@@ -309,7 +327,23 @@ function DesignImport(): JSX.Element {
     backgroundMode,
     smoothing,
     widthMm,
+    replacedLetters,
   ]);
+
+  /** Where the traced lettering would land in the hoop, for editable text to replace it. */
+  const letterBox = useMemo(() => {
+    if (!result) return null;
+    const hoopSize = hoopSizeUnits(hoop, hoopOrientation);
+    const dx = (hoopSize.width - result.width) / 2;
+    const dy = (hoopSize.height - result.height) / 2;
+    const rings = result.colors.flatMap((c) =>
+      c.regions.filter((region) => region.role === 'letter').map((region) => region.outer),
+    );
+    const box = geometry.boundingBoxOfMany(rings);
+    return box
+      ? { minX: box.minX + dx, minY: box.minY + dy, maxX: box.maxX + dx, maxY: box.maxY + dy }
+      : null;
+  }, [result, hoop, hoopOrientation]);
 
   /**
    * The real stitches. Compiled by the same code that writes the machine file,
@@ -338,8 +372,10 @@ function DesignImport(): JSX.Element {
     context.clearRect(0, 0, width, height);
     drawPattern(context, fitView(stitched.bounds, width, height), stitched.pattern, {
       showJumps: false,
+      threadWidth: threadWidthUnits(material),
+      objects: view === 'objects',
     });
-  }, [stitched, showOriginal, vector]);
+  }, [stitched, view, material]);
 
   const addToDesign = (): void => {
     if (layers.length === 0) return;
@@ -404,6 +440,8 @@ function DesignImport(): JSX.Element {
             key={source.dataUrl.slice(-80) + source.name}
             image={source.image}
             widthMm={widthMm}
+            target={replacedLetters ? null : letterBox}
+            onReplace={() => setReplacedLetters(true)}
           />
           <PanelSection title="2. Size and colours">
             <label>
@@ -512,46 +550,38 @@ function DesignImport(): JSX.Element {
             title="3. Check the stitches"
             action={
               <div className="mini-switch" role="tablist" aria-label="Preview">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={!showOriginal && !vector}
-                  className={showOriginal || vector ? '' : 'mini-active'}
-                  onClick={() => {
-                    setVector(false);
-                    setShowOriginal(false);
-                  }}
-                >
-                  Stitches
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={vector && !showOriginal}
-                  className={vector && !showOriginal ? 'mini-active' : ''}
-                  onClick={() => {
-                    setVector(true);
-                    setShowOriginal(false);
-                  }}
-                >
-                  Vector
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={showOriginal}
-                  className={showOriginal ? 'mini-active' : ''}
-                  onClick={() => setShowOriginal(true)}
-                >
-                  Original
-                </button>
+                {(
+                  [
+                    ['stitches', 'Stitches'],
+                    ['objects', 'Objects'],
+                    ['vector', 'Vector'],
+                    ['original', 'Original'],
+                    ['compare', 'Compare'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={view === id}
+                    className={view === id ? 'mini-active' : ''}
+                    onClick={() => setView(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             }
           >
-            <div className="trace-preview-frame">
-              {showOriginal ? (
+            <div
+              className={
+                view === 'compare' ? 'trace-preview-frame trace-compare' : 'trace-preview-frame'
+              }
+            >
+              {view === 'original' || view === 'compare' ? (
                 <img src={source.dataUrl} alt="The original picture" />
-              ) : vector && result ? (
+              ) : null}
+              {view === 'original' ? null : view === 'vector' && result ? (
                 <svg
                   width="100%"
                   style={{ maxHeight: 320 }}

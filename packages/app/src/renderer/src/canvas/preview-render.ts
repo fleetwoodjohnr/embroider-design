@@ -29,7 +29,26 @@ export interface PreviewOptions {
   onlyBounds?: BoundingBox | null;
   /** Highlight the needle position at `upTo`. */
   showNeedle?: boolean;
+  /**
+   * How wide one pass of thread lies, in design units: 4 (0.4 mm) for 40 wt,
+   * 3 for 60 wt. Drawing thread thinner than it is shows gaps between rows
+   * that the fabric will never show, and makes good satin look hairy.
+   */
+  threadWidth?: number;
+  /** Colour each stitch by what it is — fill, satin, running, underlay — not by thread. */
+  objects?: boolean;
 }
+
+/** The objects view's palette: one hue per kind of stitching. */
+export const OBJECT_COLORS = {
+  fill: '#4f7fc1',
+  satin: '#d9822b',
+  running: '#3c9a5f',
+  underlay: '#9aa1a8',
+} as const;
+
+/** One pass of 40 wt thread, the usual machine embroidery thread. */
+export const DEFAULT_THREAD_WIDTH = 4;
 
 // Mid-grey and dashed, so travel reads on the light and the dark theme alike
 // and is never mistaken for a grey thread.
@@ -60,10 +79,11 @@ export function drawPattern(
   context.save();
   context.lineCap = 'round';
   context.lineJoin = 'round';
-  context.lineWidth = Math.max(1, 3 * view.zoom);
+  const diameter = (options.threadWidth ?? DEFAULT_THREAD_WIDTH) * view.zoom;
+  context.lineWidth = Math.max(1, diameter);
 
   let blockIndex = 0;
-  let color = threadToHex(pattern.getThread(0));
+  let blockColor = threadToHex(pattern.getThread(0));
   let previous: Point | null = null;
   let needle: Point | null = null;
   let drawing = false;
@@ -113,6 +133,9 @@ export function drawPattern(
     switch (stitch.command) {
       case StitchCommand.STITCH: {
         if (previous && blockVisible && inBounds(point) && inBounds(previous)) {
+          const color = options.objects
+            ? OBJECT_COLORS[stitch.underlay ? 'underlay' : (stitch.kind ?? 'running')]
+            : blockColor;
           const fromScreen = toScreen(view, previous),
             toScreenPoint = toScreen(view, point);
           const dx = toScreenPoint.x - fromScreen.x,
@@ -141,7 +164,6 @@ export function drawPattern(
             context.fill();
             break;
           }
-          const diameter = 3 * view.zoom;
           if (diameter >= SHADE_MIN_WIDTH && len > 0.1 && limit < 40000) {
             flush();
             currentStyle = '';
@@ -165,12 +187,12 @@ export function drawPattern(
             break;
           }
           if (currentStyle !== color) {
-            beginPath(color, Math.max(1, 3 * view.zoom));
+            beginPath(color, Math.max(1, diameter));
             currentStyle = color;
             const from = toScreen(view, previous);
             context.moveTo(from.x, from.y);
           } else if (!drawing) {
-            beginPath(color, Math.max(1, 3 * view.zoom));
+            beginPath(color, Math.max(1, diameter));
             const from = toScreen(view, previous);
             context.moveTo(from.x, from.y);
           }
@@ -218,7 +240,7 @@ export function drawPattern(
         flush();
         currentStyle = '';
         blockIndex++;
-        color = threadToHex(pattern.getThread(blockIndex));
+        blockColor = threadToHex(pattern.getThread(blockIndex));
         break;
       }
       default:

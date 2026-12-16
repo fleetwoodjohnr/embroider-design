@@ -3,7 +3,7 @@ import { threadToHex, unitsToMm, type CompileResult } from '@embroider-design/en
 import { useDocumentStore } from '../state/document-store.js';
 import { useUiStore } from '../state/ui-store.js';
 import { drawHoop, readCanvasTheme, toDocument } from './render.js';
-import { drawPattern } from './preview-render.js';
+import { OBJECT_COLORS, drawPattern } from './preview-render.js';
 import { UiIcon } from '../components/UiIcon.js';
 
 /**
@@ -43,7 +43,8 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [showJumps, setShowJumps] = useState(true);
-  const [technical, setTechnical] = useState(false);
+  const [mode, setMode] = useState<'realistic' | 'technical' | 'objects'>('realistic');
+  const technical = mode === 'technical';
   const [hiddenBlocks, setHiddenBlocks] = useState<Set<number>>(new Set());
 
   const blocks = useMemo(() => compiled?.pattern.getColorBlocks() ?? [], [compiled]);
@@ -88,6 +89,7 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
       drawPattern(context, view, compiled.pattern, {
         showJumps: technical && showJumps,
         technical,
+        objects: mode === 'objects',
         upTo: position,
         visibleBlocks,
         showNeedle: playing || position < total,
@@ -98,6 +100,7 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
     view,
     document,
     showGrid,
+    mode,
     technical,
     showJumps,
     position,
@@ -252,12 +255,22 @@ export function StitchPreview({ compiled }: StitchPreviewProps): JSX.Element {
         </div>
         <select
           aria-label="Stitch view"
-          value={technical ? 'technical' : 'realistic'}
-          onChange={(e) => setTechnical(e.target.value === 'technical')}
+          value={mode}
+          onChange={(e) => setMode(e.target.value as typeof mode)}
         >
           <option value="realistic">Realistic embroidery</option>
           <option value="technical">Technical · cyan underlay</option>
+          <option value="objects">Objects · fill, satin, running</option>
         </select>
+        {mode === 'objects' && (
+          <span className="object-legend small">
+            {Object.entries(OBJECT_COLORS).map(([kind, colour]) => (
+              <span key={kind}>
+                <i style={{ background: colour }} /> {kind}
+              </span>
+            ))}
+          </span>
+        )}
         {technical && (
           <label className="checkbox">
             <input

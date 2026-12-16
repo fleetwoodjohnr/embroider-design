@@ -40,8 +40,26 @@ const PET_SETS = new Set(['pets-and-animals', 'dog-profiles', 'dogs-at-play', 's
  */
 const SHADED_SETS = new Set([...PET_SETS, 'holidays', 'life-events-and-occasions', 'seasons']);
 
-/** Per-icon trace settings, by id, for icons the defaults do not suit. */
+/**
+ * Per-icon trace settings, by id, for icons the defaults do not suit.
+ *
+ * `split` is the correction a digitizer makes by hand when two objects share
+ * a traced colour that no threshold separates: regions of a thread whose
+ * centre lies in `box` (authoring units, 0-100: [minX, minY, maxX, maxY]) move
+ * to a thread of their own, sewn straight after the one they came from.
+ * `from` lists traced colours, matched within a small distance so a re-trace
+ * that shifts a shade slightly still finds them.
+ */
 const OVERRIDES = {
+  // The photographed apple is the cider's brown and its leaves the bands'
+  // blue-grey, within the cream's own spread of shades: a red apple and green
+  // leaves, as drawn, need a hand correction.
+  'laine-more-seasonal-minis-fall-apple-cider': {
+    split: [
+      { from: ['#b06d4b'], box: [18, 56, 56, 90], to: '#b5452f', name: 'Apple' },
+      { from: ['#949c9f', '#848881'], box: [16, 44, 58, 60], to: '#6e8b3d', name: 'Leaves' },
+    ],
+  },
   // At 80 the tail's orange, gold and red feathers become one brown, the
   // tree's ornaments go green, and the rocking horse's saddle goes tan.
   'laine-holidays-thanksgiving': { mergeThreshold: 40 },
@@ -147,6 +165,72 @@ function compact(engine, d) {
   return rings.join('');
 }
 
+function hexDistance(a, b) {
+  const channel = (hex, i) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  return Math.hypot(...[0, 1, 2].map((i) => channel(a, i) - channel(b, i)));
+}
+
+/** Applies an override's `split` corrections to traced parts. */
+function splitParts(engine, parts, corrections = []) {
+  let out = parts;
+  for (const { from, box, to, name } of corrections) {
+    const [minX, minY, maxX, maxY] = box;
+    const next = [];
+    for (const part of out) {
+      if (!from.some((hex) => hexDistance(hex, part.color ?? '#000000') < 24)) {
+        next.push(part);
+        continue;
+      }
+      const rings = engine.parsePathData(part.d).map((sub) => [sub.start, ...sub.segments.map((seg) => seg.to)]);
+      const keep = [];
+      const move = [];
+      for (const region of engine.geometry.groupRingsIntoRegions(rings)) {
+        const c = engine.geometry.polygonCentroid(region.outer);
+        const inside = c.x >= minX && c.x <= maxX && c.y >= minY && c.y <= maxY;
+        (inside ? move : keep).push(region.outer, ...region.holes);
+      }
+      if (keep.length) next.push({ ...part, d: engine.pathDataFromRings(keep, 2) });
+      const moved = next.find((p) => p.color === to);
+      if (move.length && moved) moved.d += ' ' + engine.pathDataFromRings(move, 2);
+      else if (move.length) next.push({ ...part, name: name ?? part.name, color: to, d: engine.pathDataFromRings(move, 2) });
+    }
+    out = next;
+  }
+  return out;
+}
+
+const SIZE_STEPS = [20, 25, 30, 35, 40, 45, 50, 60, 70, 80];
+
+/**
+ * The width a stock icon sews best from, and below which it loses detail.
+ * The minimum is the stitchability estimate. The recommendation is measured:
+ * from that estimate up, the first size at which the compiled icon has no
+ * fabric-side warning — bare artwork, crowded or tiny stitches.
+ */
+function shapeSizes(engine, shape) {
+  const scale = 6;
+  const colors = shape.parts.map((part) => ({
+    regions: engine.geometry.groupRingsIntoRegions(
+      engine.parsePathData(part.d).map((sub) =>
+        [sub.start, ...sub.segments.map((seg) => seg.to)].map((p) => ({ x: p.x * scale, y: p.y * scale })),
+      ),
+    ),
+  }));
+  const report = engine.assessStitchability({ colors, width: 600 });
+  const estimate = Math.max(20, report.recommendedWidthMm);
+  const clean = (mm) => {
+    const layers = engine.instantiateShape(shape, { x: 0, y: 0, width: mm * 10, height: mm * 10 });
+    const compiled = engine.compileDesignDocument({ ...engine.createDesignDocument(), layers });
+    return !compiled.quality.checks.some((check) => check.level === 'warn' && check.risk === 'physical');
+  };
+  const recommendedMm =
+    SIZE_STEPS.find((mm) => mm >= estimate && clean(mm)) ?? SIZE_STEPS[SIZE_STEPS.length - 1];
+  return {
+    recommendedMm,
+    minimumMm: Math.min(Math.max(20, report.minimumWidthMm || 20), recommendedMm),
+  };
+}
+
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /**
@@ -222,20 +306,24 @@ void app.whenReady().then(async () => {
       const category = categoryFor(icon.set, slug);
       const name = displayName(slug);
       const keywords = [...new Set([...slug.split('-'), category, 'laine'])];
+      const { split, ...override } = OVERRIDES[id] ?? {};
       const shape = engine.libraryShapeFromImage(image, {
         name,
         profile: 'stitch-ready',
         colors: recommendation.colors,
         keywords,
         mergeThreshold: SHADED_SETS.has(icon.set) ? 80 : 65,
-        ...OVERRIDES[id],
+        // Sub-pixel contours, faired between corners: thread texture is not
+        // the artwork's edge, and a staircase is not either.
+        contours: 'field',
+        ...override,
       });
       if (!shape) throw new Error(`${id} traced to nothing`);
 
       // Drop any part too small to sew at 60 mm, so no placed icon carries an
       // empty layer. Repeat, as removing one part can change the box the
       // others are scaled into.
-      let parts = shape.parts
+      let parts = splitParts(engine, shape.parts, split)
         .map((part) => ({ ...part, d: compact(engine, part.d) }))
         .filter((part) => part.d.length > 0);
       if (filters.length > 0) {
@@ -264,7 +352,10 @@ void app.whenReady().then(async () => {
     }
 
     if (filters.length === 0) {
-      const shapes = traced.map(({ shape }) => finalize(engine, shape));
+      const shapes = traced.map(({ shape }) => {
+        const finished = finalize(engine, shape);
+        return { ...finished, ...shapeSizes(engine, finished) };
+      });
       const source = `/*
  * Generated by packages/app/scripts/trace-laine.mjs from art/laine-store.
  * Do not edit: change the script or the art and run it again.

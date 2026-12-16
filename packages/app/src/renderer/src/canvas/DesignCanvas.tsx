@@ -91,6 +91,8 @@ const ROTATE_SNAP = Math.PI / 12;
 const IDENTITY_MATRIX = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
 /** A click with the library tool, rather than a drag, drops the shape this big. */
 const DEFAULT_LIBRARY_SIZE_MM = 40;
+/** A click never places a shape larger than this; drag for bigger. */
+const MAX_CLICK_SIZE_MM = 80;
 
 export function DesignCanvas(): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -347,7 +349,11 @@ export function DesignCanvas(): JSX.Element {
     const width = Math.abs(end.x - start.x);
     const height = Math.abs(end.y - start.y);
     const dragged = width > mmToUnits(3) && height > mmToUnits(3);
-    const size = mmToUnits(DEFAULT_LIBRARY_SIZE_MM);
+    // A click places the shape at the size its details need, within reason;
+    // a drag is the user's own choice of size.
+    const size = mmToUnits(
+      Math.min(MAX_CLICK_SIZE_MM, Math.max(DEFAULT_LIBRARY_SIZE_MM, shape.recommendedMm ?? 0)),
+    );
     const box = dragged
       ? { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), width, height }
       : { x: start.x - size / 2, y: start.y - size / 2, width: size, height: size };

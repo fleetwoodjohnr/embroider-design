@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   createTextLayer,
+  type BoundingBox,
   hoopSizeUnits,
   textToRings,
   geometry,
@@ -9,8 +10,24 @@ import {
 import { useFontStore } from '../state/font-store.js';
 import { useDocumentStore } from '../state/document-store.js';
 
-export function LetteringImport({ image, widthMm }: { image: RgbaImage; widthMm: number }) {
+/**
+ * Editable lettering from a picture. With `target` — where the trace found a
+ * line of letters — the text is sized and placed over them, and `onReplace`
+ * drops the traced letters from the import, so the words sew once.
+ */
+export function LetteringImport({
+  image,
+  widthMm,
+  target,
+  onReplace,
+}: {
+  image: RgbaImage;
+  widthMm: number;
+  target: BoundingBox | null;
+  onReplace: () => void;
+}) {
   const [text, setText] = useState('');
+  const [replace, setReplace] = useState(true);
   const [path, setPath] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -69,28 +86,37 @@ export function LetteringImport({ image, widthMm }: { image: RgbaImage; widthMm:
     }
     const box = geometry.boundingBoxOfMany(initial.rings);
     if (!box) return;
-    const size = (1000 * widthMm) / Math.max(1, box.maxX - box.minX);
+    const over = replace && target;
+    const goal = over ? target.maxX - target.minX : widthMm * 10;
+    const size = (100 * goal) / Math.max(1, box.maxX - box.minX);
     const b = geometry.boundingBoxOfMany(measure(size).rings);
     if (!b) return;
     const doc = useDocumentStore.getState().document;
     const hoop = hoopSizeUnits(doc.hoop, doc.hoopOrientation);
+    // Centre the text on the traced letters, or on the hoop.
+    const centre = over
+      ? { x: (target.minX + target.maxX) / 2, y: (target.minY + target.maxY) / 2 }
+      : { x: hoop.width / 2, y: hoop.height / 2 };
     add([
       createTextLayer(
         text,
         { path, family: entry.family, postScriptName: entry.postScriptName },
         size,
-        {
-          origin: { x: (hoop.width - b.minX - b.maxX) / 2, y: (hoop.height - b.minY - b.maxY) / 2 },
-        },
+        { origin: { x: centre.x - (b.minX + b.maxX) / 2, y: centre.y - (b.minY + b.maxY) / 2 } },
       ),
     ]);
-    setStatus('Editable lettering added. Adjust spacing in Properties.');
+    if (over) onReplace();
+    setStatus(
+      over
+        ? 'Editable lettering added in place of the traced letters, which this import now leaves out. Adjust spacing in Properties.'
+        : 'Editable lettering added. Adjust spacing in Properties.',
+    );
   }
   return (
     <details>
       <summary>Recognize or correct lettering</summary>
       <p className="small">
-        Normal import preserves outlines. Add verified text separately using a local font.
+        Normal import keeps the letters as drawn. Editable text uses a local font instead.
       </p>
       <button type="button" disabled={busy} onClick={() => void read(false)}>
         Read English
@@ -112,6 +138,12 @@ export function LetteringImport({ image, widthMm }: { image: RgbaImage; widthMm:
           </option>
         ))}
       </select>
+      {target && (
+        <label className="checkbox">
+          <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
+          Replace the traced letters ({((target.maxX - target.minX) / 10).toFixed(0)} mm line)
+        </label>
+      )}
       <button type="button" disabled={busy || !text.trim() || !path} onClick={() => void rebuild()}>
         Confirm and add editable text
       </button>

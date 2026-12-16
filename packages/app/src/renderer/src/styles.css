@@ -782,6 +782,8 @@ button.link:hover:not(:disabled) {
 
 .panel-section-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   align-items: baseline;
   justify-content: space-between;
   margin-bottom: 8px;
@@ -2360,4 +2362,34 @@ textarea {
 
 .font-family-name {
   font-size: 15px;
+}
+
+.stitch-check-heading {
+  margin: 12px 0 6px;
+}
+
+.stitch-check .link-button {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+.object-legend {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.object-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+
+.trace-compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  align-items: start;
 }

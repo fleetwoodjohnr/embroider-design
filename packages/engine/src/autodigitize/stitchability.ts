@@ -1,4 +1,4 @@
-import { boundingBoxOfMany } from '../geometry/path.js';
+import { boundingBoxOfMany, polygonArea } from '../geometry/path.js';
 import { regionToRings } from '../geometry/regions.js';
 import { mmToUnits, unitsToMm } from '../pattern/units.js';
 import { parseMaterial, type MaterialKey } from '../stitchgen/materials.js';
@@ -41,6 +41,24 @@ const MINIMUM_CAP_MM = { 40: 3.5, 60: 3 } as const;
 /** Regions measured for stroke width, largest first; enough for any logo. */
 const MAX_MEASURED = 80;
 
+/** Holes narrower than this share of the design's width, outside letters, are not counters. */
+const COUNTER_NOISE_SHARE = 0.02;
+
+/**
+ * The width a quarter of the measured area is narrower than: enough of the
+ * design to be seen if it closes up, without one thin rim deciding.
+ */
+function lowerQuartile(samples: readonly { width: number; area: number }[]): number | null {
+  const sorted = [...samples].sort((a, b) => a.width - b.width);
+  const quarter = sorted.reduce((sum, s) => sum + s.area, 0) / 4;
+  let seen = 0;
+  for (const sample of sorted) {
+    seen += sample.area;
+    if (seen >= quarter) return sample.width;
+  }
+  return null;
+}
+
 function median(values: readonly number[]): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -59,38 +77,52 @@ export function assessStitchability(
   const widthMm = unitsToMm(trace.width);
   const threadUnits = mmToUnits(thread.widthMm);
 
+  // By the thread they hold: a rim of blend colour round a shape has a large
+  // bounding box and next to no area.
   const regions = trace.colors
     .flatMap((c) => c.regions)
-    .map((region) => ({ region, box: boundingBoxOfMany([region.outer]) }))
-    .filter((r) => r.box)
-    .sort(
-      (a, b) =>
-        (b.box!.maxX - b.box!.minX) * (b.box!.maxY - b.box!.minY) -
-        (a.box!.maxX - a.box!.minX) * (a.box!.maxY - a.box!.minY),
-    );
+    .map((region) => ({
+      region,
+      area: polygonArea(region.outer) - region.holes.reduce((sum, h) => sum + polygonArea(h), 0),
+    }))
+    .sort((a, b) => b.area - a.area);
 
   // Stroke widths from the medial axis: the width a stroke really has, not
   // the width of its bounding box.
   const thin: number[] = [];
-  const typical: number[] = [];
-  for (const { region } of regions.slice(0, MAX_MEASURED)) {
+  const typical: { width: number; area: number }[] = [];
+  for (const { region, area } of regions.slice(0, MAX_MEASURED)) {
     const branches = skeletonizeRegion(regionToRings(region), {
       minCell: Math.max(0.5, threadUnits / 4),
       targetCellsAcross: 300,
     });
     const widths = (branches ?? []).flatMap((b) => b.halfWidths.map((w) => w * 2));
-    if (widths.length === 0) continue;
+    if (widths.length === 0) {
+      // No stroke structure — a disc, a block — is as broad as it is.
+      const box = boundingBoxOfMany([region.outer]);
+      if (box) typical.push({ width: Math.min(box.maxX - box.minX, box.maxY - box.minY), area });
+      continue;
+    }
     widths.sort((a, b) => a - b);
     thin.push(widths[Math.floor(widths.length * 0.1)]);
-    typical.push(widths[widths.length >> 1]);
+    typical.push({ width: widths[widths.length >> 1], area });
   }
   for (const c of trace.colors) for (const s of c.strokes ?? []) thin.push(s.width);
 
+  // A letter's counters all count: an "e" that closes up stops reading. In
+  // other artwork a hole a pixel or two across is tracing noise, not a
+  // detail to enlarge the whole design for.
+  const letters = new Set(
+    (trace.textLines ?? []).flat().map(({ color, region }) => trace.colors[color].regions[region]),
+  );
+  const noise = trace.width * COUNTER_NOISE_SHARE;
   const counters: number[] = [];
   for (const { region } of regions) {
     for (const hole of region.holes) {
       const box = boundingBoxOfMany([hole]);
-      if (box) counters.push(Math.min(box.maxX - box.minX, box.maxY - box.minY));
+      if (!box) continue;
+      const size = Math.min(box.maxX - box.minX, box.maxY - box.minY);
+      if (letters.has(region) || size >= noise) counters.push(size);
     }
   }
 
@@ -104,7 +136,7 @@ export function assessStitchability(
   const thinnest = thin.length ? Math.min(...thin) : null;
   const cap = median(letterHeights.filter((h) => h > 0));
   const counter = counters.length ? Math.min(...counters) : null;
-  const stroke = median(typical);
+  const stroke = lowerQuartile(typical);
 
   // The scale each feature asks for: below 1, it is fine smaller than this.
   const recommended: number[] = [];
