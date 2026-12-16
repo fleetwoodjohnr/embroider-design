@@ -203,27 +203,73 @@ ticks, a scatter of seeds) never reaches the clipper at all.
 The renderer decodes the image file (`createImageBitmap` → canvas →
 `ImageData`) and hands the engine a plain RGBA buffer, so the engine keeps zero
 DOM and zero native dependencies and the pipeline stays testable on synthetic
-buffers.
+buffers. `autodigitize/digitize.ts` (`digitizeArtwork`) is the one entry point:
+the import worker, the tests and the review scripts all call it.
 
-1. **Resize** to a bounded working raster so tracing cost does not scale with
-   upload size (`autodigitize/image-data.ts`).
-2. **Quantize** to a small palette with `image-q`, optionally dropping the
-   background colour sampled from the border (`autodigitize/quantize.ts`).
-3. **Clean** each colour's mask — open/close, despeckle, fill pinholes
-   (`autodigitize/mask-ops.ts`). Speckle is what turns a photo into thousands
-   of unstitchable dots.
-4. **Trace** each mask into closed rings with marching squares
-   (`autodigitize/trace.ts`), then simplify and group into regions with holes.
-5. **Emit** `TracedColorRegion[]` ordered by coverage descending — which is
-   both the correct nesting order and a sane sewing order
-   (`autodigitize/pipeline.ts`). These become ordinary `ImageTraceLayer`s the
-   user can still edit, recolour and restitch.
+1. **Classify.** `isFlatArtwork` (`autodigitize/profiles.ts`) separates flat
+   artwork — logos, lettering, clip art, where every edge pixel is a blend of
+   two inks — from textured pictures and photos.
+2. **Flat artwork is unmixed** (`autodigitize/unmix.ts`). The inks come from
+   pixels whose neighbourhood is flat; colours closer than a tenth of the
+   palette's span merge, so JPEG noise does not become extra threads. Every
+   other pixel is explained as a mix of two inks, which gives each ink a
+   coverage field with sub-pixel edges. Anti-aliased blends never become a
+   colour of their own, so a hairline serif is never "cleaned up" as fringe.
+3. **Textured pictures are partitioned**: texture flattening (a two-pass
+   Kuwahara filter), quantization with `image-q`, and the cleanup in
+   `autodigitize/partition.ts`.
+4. **Trace.** `traceFieldContours` (`autodigitize/trace.ts`) runs marching
+   squares with interpolation at coverage 0.5, so edges land between pixels
+   where the artwork puts them. `simplifyContour` (`geometry/simplify.ts`)
+   finds corners, snaps a chamfered corner back to the intersection of its
+   edges, and simplifies between corners only, with optional fairing for
+   textured sources. The legacy preset keeps the pixel-edge tracer.
+5. **Recover what is thinner than a pixel.** Ink ridges below half coverage
+   become centreline `strokes` with a measured width instead of disappearing;
+   enclosed background in single-ink art becomes holes (counters).
+6. **Find lettering.** `findTextLines` (`autodigitize/analysis.ts`) groups
+   glyph-sized components on a shared baseline; their regions are marked
+   `role: 'letter'` and named "lettering" in the layer list, and editable text
+   can replace them.
+7. **Assess size.** `assessStitchability` (`autodigitize/stitchability.ts`)
+   measures the thinnest and typical stroke, cap height and smallest counter in
+   millimetres, and recommends a width — an estimate until a sew-out. Stroke
+   widths are weighted by the area they hold, so a rim of blend colour does not
+   decide the size; holes under 2% of the width count only inside letters.
 
-Tracing is our own marching-squares implementation rather than `imagetracerjs`:
-that library emits its own smoothed segment format which would have to be
-converted back into rings, whereas marching squares over the quantized mask
-yields exactly the closed point rings that `groupRingsIntoRegions` and
-`generateRegionStitches` already consume.
+`document/trace-layers.ts` (`layersFromTrace`) turns the result into ordinary
+`ImageTraceLayer`s the user can still edit, recolour and restitch.
+
+### Stitch planning per object
+
+`stitchgen/object-plan.ts` measures each region (width, elongation, lobes) and
+picks a fill angle: along the major axis for elongated shapes, 45° for compact
+ones. The compile pass (`separateFillAngle` in `document/compile.ts`) turns a
+fill that touches an earlier fill at a similar angle, so neighbouring objects
+read apart. In `stitchgen/region.ts`:
+
+- a broad body with narrow limbs (a mug and its handle) is filled, with the
+  limbs as satin columns following their medial axis (`stitchgen/decompose.ts`);
+- satin columns too narrow to lie flat are sewn as a bean down the centre;
+- an automatic satin is measured against the fabric it leaves bare
+  (`stitchgen/coverage.ts`): on an organic blob the medial axis fans and
+  leaves gaps, and a fill that covers better replaces it. Lettering keeps
+  satin.
+- fill sections are sewn nearest first, and joined by travel inside the shape
+  when they are within the trim distance (5 mm).
+
+Travel between runs is trimmed when it crosses fabric the design leaves bare
+(`travelCrossesBareFabric` in `document/compile.ts`), however short, and
+otherwise only past the trim distance. A jump over a later colour's area is
+left: that stitching traps it.
+
+### Materials
+
+`stitchgen/materials.ts` defines ten fabric profiles and two thread weights.
+Each pair resolves to stitch settings (density, pull compensation, underlay,
+minimum satin width) and a physical thread width that the preview and the
+coverage check use. The values are starting estimates; see
+`docs/physical-validation.md`.
 
 ## File formats
 

@@ -1,0 +1,108 @@
+[
+  {
+    "name": "lettering-ladder-40wt",
+    "stitches": 3781,
+    "colours": 5,
+    "trims": 81,
+    "covered": "—",
+    "warnings": []
+  },
+  {
+    "name": "lettering-ladder-60wt",
+    "stitches": 4603,
+    "colours": 5,
+    "trims": 84,
+    "covered": "—",
+    "warnings": []
+  },
+  {
+    "name": "monogram-20mm",
+    "stitches": 488,
+    "colours": 1,
+    "trims": 7,
+    "covered": "100%",
+    "warnings": []
+  },
+  {
+    "name": "monogram-40mm",
+    "stitches": 1321,
+    "colours": 1,
+    "trims": 21,
+    "covered": "100%",
+    "warnings": []
+  },
+  {
+    "name": "monogram-60mm",
+    "stitches": 2524,
+    "colours": 1,
+    "trims": 28,
+    "covered": "100%",
+    "warnings": []
+  },
+  {
+    "name": "fall-apple-cider-20mm",
+    "stitches": 1230,
+    "colours": 7,
+    "trims": 13,
+    "covered": "96%",
+    "warnings": [
+      "Concentrated needle penetrations"
+    ]
+  },
+  {
+    "name": "fall-apple-cider-25mm",
+    "stitches": 1555,
+    "colours": 7,
+    "trims": 16,
+    "covered": "95%",
+    "warnings": []
+  },
+  {
+    "name": "fall-apple-cider-60mm",
+    "stitches": 5401,
+    "colours": 7,
+    "trims": 40,
+    "covered": "99%",
+    "warnings": []
+  },
+  {
+    "name": "spring-kite-20mm",
+    "stitches": 324,
+    "colours": 3,
+    "trims": 5,
+    "covered": "99%",
+    "warnings": []
+  },
+  {
+    "name": "spring-kite-60mm",
+    "stitches": 1619,
+    "colours": 3,
+    "trims": 11,
+    "covered": "100%",
+    "warnings": []
+  },
+  {
+    "name": "golden-retriever-standing-20mm",
+    "stitches": 772,
+    "colours": 3,
+    "trims": 14,
+    "covered": "100%",
+    "warnings": []
+  },
+  {
+    "name": "golden-retriever-standing-35mm",
+    "stitches": 1660,
+    "colours": 3,
+    "trims": 22,
+    "covered": "100%",
+    "warnings": []
+  },
+  {
+    "name": "golden-retriever-standing-60mm",
+    "stitches": 3739,
+    "colours": 3,
+    "trims": 40,
+    "covered": "100%",
+    "warnings": []
+  }
+]
